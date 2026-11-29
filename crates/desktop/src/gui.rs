@@ -10,6 +10,7 @@
 //! so no pane can mutate the show directly.
 
 mod panes;
+mod patch;
 mod picker;
 
 use std::time::{Duration, Instant};
@@ -18,6 +19,8 @@ use eframe::egui;
 use openlight_app::{App, Snapshot};
 use openlight_desktop::workspace::{GridRect, Window, WindowId, WindowTab, COLUMNS, ROWS};
 use openlight_desktop::Model;
+
+use patch::PatchUi;
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Key, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
@@ -103,6 +106,8 @@ struct Desktop {
     picker_pos: Pos2,
     picker_cell: Option<(u16, u16)>,
     picker_tab: WindowTab,
+    /// The library and insert form, which cover the screen while open.
+    patch: PatchUi,
     drag: Option<DragState>,
     resize: Option<ResizeState>,
 }
@@ -130,6 +135,7 @@ impl Desktop {
             picker_pos: Pos2::ZERO,
             picker_cell: None,
             picker_tab: WindowTab::Common,
+            patch: PatchUi::default(),
             drag: None,
             resize: None,
         };
@@ -172,7 +178,11 @@ impl Desktop {
 
     fn keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.key_pressed(Key::Escape)) {
-            if self.show_add_picker {
+            if self.patch.cancel_edit() {
+                // The address editor closes first.
+            } else if self.patch.is_open() {
+                let _ = self.patch.back();
+            } else if self.show_add_picker {
                 self.show_add_picker = false;
             } else {
                 self.model.input.clear();
@@ -191,6 +201,13 @@ impl Desktop {
                 let cell = cell_size(screen);
                 ui.painter().rect_filled(screen, 0.0, SCREEN);
                 paint_grid(ui, screen, cell);
+
+                // The insert flow is modal: it replaces the workspace while it
+                // is open, so no window or the picker can be clicked through.
+                if self.patch.is_open() {
+                    self.patch_modal(ui, screen);
+                    return;
+                }
 
                 if self.model.workspace.is_empty() {
                     paint_empty_screen(ui, screen);

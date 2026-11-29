@@ -871,6 +871,7 @@ mod tests {
             universe: 2,
             address: 1,
             home: Default::default(),
+            invert: Default::default(),
         });
         let mut engine = Engine::new(show);
         engine.desk.programmer.set(2, "Dimmer", 1.0);

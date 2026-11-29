@@ -119,9 +119,8 @@ history. Layout changes execute no command and do not mark the snapshot dirty.
 
 ## Window catalogue
 
-No body is drawn at the moment. The **Actions** column records what each body
-is meant to offer when the rebuild reaches it, so the catalogue is not a claim
-about the current window.
+Every body is drawn from the snapshot. The **Actions** column records what
+each body offers, so the catalogue is not a claim about a deferred window.
 
 | Window | Intended source | Intended actions |
 |---|---|---|
@@ -140,7 +139,7 @@ about the current window.
 | **DMX Sheet** | `Snapshot.frame` | Read-only slot values |
 | **Masters** | `DeskView` | Page previous/next, read grand/rate/tempo |
 | **Running Playbacks** | `Snapshot.playing` | Read-only progress |
-| **Patch** | `Listings.sheet` | Read-only patch table |
+| **Patch** | `Listings.sheet`, `Listings.types` | Edit the address (right-click) and four inverts; insert fixtures through the library and its form |
 | **Status** | `Listings.status` | Read-only status lines |
 
 ### The official catalogue and this build's scope
@@ -221,6 +220,31 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Masters | `desk` page, grand, rate, tempo, selection, blind and blackout |
 | Running Playbacks | `playing`, with target, cue, progress and state |
 | Status | `listings.status`, the same lines the `Status` command prints |
+
+### The Patch window
+
+The fixture list is the grandMA3 patch table: FID, name, fixture type, mode,
+address, and the Pan/Tilt DMX and encoder invert boxes, with the universe strip
+above the rows. A right-click on the address opens an inline field; pressing
+Enter re-patches that fixture at the new `universe.address`. The four inverts
+are click-to-toggle and run `Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
+
+**Insert New Fixture** covers the screen with the library browser: search,
+Show/Library tabs, manufacturer, fixture and mode columns, the selected mode's
+DMX layout, and a `Select` button. The library starts empty because this engine
+ships no fixture profiles; **Insert New Fixture Type** takes a `.gdtf` or
+`.olft` path (or a dropped file) and runs the same `Import Gdtf`/`Import Type`
+command the terminal accepts.
+
+Selecting a mode opens the insert form: fixture type, mode, footprint, name,
+quantity, FID, IDType, CID and patch, plus the desk keypad and Please. Layer and
+Class are omitted because this engine has neither. Please patches one line per
+fixture (`Patch Fixture n At 1.101 Type "..." Mode "..." Name "..."`), so the
+new fixtures appear in the table through the same command path as the terminal.
+
+Invert flags are show data. Show format v15 adds the per-fixture `invert` block;
+a v14 document loads with every flag off. The DMX flags flip the rendered Pan
+and Tilt bytes; the encoder flags are stored for a future encoder surface.
 
 ### The command builder
 

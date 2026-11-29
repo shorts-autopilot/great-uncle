@@ -8,6 +8,18 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- The Patch window now follows the desk: a fixture table with FID, name, type,
+  mode, address and the four Pan/Tilt DMX and encoder invert boxes. Right-click
+  an address to edit it; each box runs `Fixture n Invert Pan|Tilt Dmx|Encoder
+  On|Off`. **Insert New Fixture** covers the screen with a fixture library
+  (search, Show/Library tabs, manufacturer, fixture and mode columns, DMX
+  channel layout) and **Insert New Fixture Type**, which imports a `.gdtf` or
+  `.olft` file that is typed or dropped. **Select** opens the insert form with
+  fixture type, mode, footprint, name, quantity, FID, IDType, CID, patch and the
+  desk keypad; Please patches the fixtures into the table. The library is empty
+  on a fresh show because no fixture profiles are presets. Show format v15 adds
+  the per-fixture `invert` block; a v14 show loads with every flag off, and the
+  DMX flags flip the rendered Pan and Tilt bytes.
 - A window workspace model for the desktop GUI: a 12 × 8 snap grid, 17 window
   kinds, placement that prefers a clicked cell, non-overlapping move and resize
   rules, and close. Layout is session state rather than show/desk data, and
@@ -25,7 +37,7 @@ All notable changes to OpenLight are recorded here. The format follows
   opens the picker in the cell it vacated. Board keys now append to the command
   line instead of running at once: Please or Enter submits the line and Escape
   clears it, while a fader drag still sends `Executor n At pc` live.
-  No format change; the hardware/display proof remains the release gate.
+  The hardware/display proof remains the release gate.
 - File management, backups and templates: saving over an existing show now
   leaves a timestamped show-only backup in a `backups/` folder (ten retained),
   and `Backup ["path"]` takes one explicitly. `Files ["folder"]` lists shows

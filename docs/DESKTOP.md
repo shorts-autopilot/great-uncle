@@ -26,7 +26,8 @@ groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent.
 
 Each placed window draws its pane from `App::snapshot()`: the fixture sheet and
-patch table from `listings.sheet`, the sequence sheet from `listings.playback`,
+patch table from `listings.sheet` and `listings.types`, the sequence sheet from
+`listings.playback`,
 the five pool views from `listings.pools`, the timecode viewer from
 `listings.timecode`, Status from `listings.status`, the DMX sheet from
 `frame`, and the master, playback and running views from `desk` and `playing`.
@@ -36,6 +37,16 @@ line. Faders are the one exception — a drag sends one `Executor n At pc` per
 step, because a level has to track the gesture. The Command Line and Command
 Line History panes share the prompt. The snapshot is rebuilt when the revision
 changes and at least every 250 ms, and drawing never holds the engine lock.
+
+The Patch window follows the desk's own flow. Its table shows FID, name, type,
+mode and address with the four invert boxes; right-click an address to edit it,
+and click a box to run the matching `Fixture n Invert ...` line. **Insert New
+Fixture** opens the library over the whole screen: manufacturer, fixture and
+mode columns, the mode's DMX layout, and **Insert New Fixture Type**, which
+imports a `.gdtf` or `.olft` path (typed or dropped). **Select** opens the insert
+form with type, mode, footprint, name, quantity, FID, IDType, CID and patch plus
+the desk keypad; **Please** patches the fixtures, so they appear in the table.
+The library is empty on a fresh show because the engine ships no profiles.
 
 ```bash
 cargo run -p openlight-desktop --features gui

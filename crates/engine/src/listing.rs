@@ -10,6 +10,7 @@
 //! field is owned so the UI can drop the engine lock before drawing.
 
 use crate::render::ValueSource;
+use crate::show::Invert;
 
 /// One attribute cell on the sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub struct SheetRow {
     pub mode: String,
     pub universe: u16,
     pub address: u16,
+    /// Patch inverts stored on the fixture.
+    pub invert: Invert,
     pub cells: Vec<SheetCell>,
     /// RGB swatch computed from the rendered colour channels, when the mode has
     /// any. This is the rig's colour, not a palette's.
@@ -138,10 +141,38 @@ pub struct TimecodeRow {
     pub action: String,
 }
 
+/// One fixture type in the patch library, with its modes and channel layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixtureTypeRow {
+    /// `Manufacturer Name`, the key a `Patch` command takes.
+    pub key: String,
+    pub manufacturer: String,
+    pub name: String,
+    pub description: String,
+    pub modes: Vec<FixtureModeRow>,
+}
+
+/// One mode of a fixture type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixtureModeRow {
+    pub name: String,
+    pub footprint: u16,
+    pub channels: Vec<FixtureChannelRow>,
+}
+
+/// One DMX slot of a mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixtureChannelRow {
+    pub offset: u16,
+    pub fine_offset: Option<u16>,
+    pub attribute: String,
+}
+
 /// Every listing a front end draws, produced at one instant under one lock.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listings {
     pub sheet: Vec<SheetRow>,
+    pub types: Vec<FixtureTypeRow>,
     pub playback: Vec<PlaybackRow>,
     pub pools: Vec<PoolRow>,
     pub timecode: Vec<TimecodeRow>,

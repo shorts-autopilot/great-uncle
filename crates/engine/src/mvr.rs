@@ -297,6 +297,7 @@ pub fn apply(show: &mut Show, import: Import) -> ImportReport {
             universe: entry.universe,
             address: entry.address,
             home: Default::default(),
+            invert: Default::default(),
         });
         ranges.push((number, range));
         imported_names.insert(entry_name);

@@ -45,9 +45,9 @@ use crate::timecode::{
 };
 
 pub const SHOW_FORMAT: &str = "openlight-show";
-pub const SHOW_VERSION: u32 = 14;
+pub const SHOW_VERSION: u32 = 15;
 /// Older documents that still load, oldest first.
-pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 /// Fastest rate master accepted, as a factor (400%).
 pub const MAX_RATE_MASTER: f64 = 4.0;
 pub const MAX_UNIVERSE_SIZE: u16 = 512;
@@ -228,6 +228,66 @@ impl Page {
     }
 }
 
+/// The axis a patch invert applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Pan,
+    Tilt,
+}
+
+impl Axis {
+    pub fn label(self) -> &'static str {
+        match self {
+            Axis::Pan => "Pan",
+            Axis::Tilt => "Tilt",
+        }
+    }
+}
+
+/// Patch inverts, stored per fixture so they survive a save.
+///
+/// The DMX flags flip the bytes the renderer writes for that axis. The encoder
+/// flags are kept with the patch for front ends that drive encoders; no window
+/// drives one yet, so they have no output effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Invert {
+    pub pan_dmx: bool,
+    pub tilt_dmx: bool,
+    pub pan_encoder: bool,
+    pub tilt_encoder: bool,
+}
+
+impl Invert {
+    /// True when every flag is off, so a show can leave the field out.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn dmx(self, axis: Axis) -> bool {
+        match axis {
+            Axis::Pan => self.pan_dmx,
+            Axis::Tilt => self.tilt_dmx,
+        }
+    }
+
+    pub fn encoder(self, axis: Axis) -> bool {
+        match axis {
+            Axis::Pan => self.pan_encoder,
+            Axis::Tilt => self.tilt_encoder,
+        }
+    }
+
+    pub fn set(&mut self, axis: Axis, encoder: bool, on: bool) {
+        match (axis, encoder) {
+            (Axis::Pan, false) => self.pan_dmx = on,
+            (Axis::Tilt, false) => self.tilt_dmx = on,
+            (Axis::Pan, true) => self.pan_encoder = on,
+            (Axis::Tilt, true) => self.tilt_encoder = on,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
@@ -242,6 +302,8 @@ pub struct Fixture {
     /// the profile's channel default, so an edited home only stores overrides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub home: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Invert::is_default")]
+    pub invert: Invert,
 }
 
 const fn default_universe_size() -> u16 {
@@ -1715,7 +1777,7 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.contains("\"format\": \"openlight-show\""));
-        assert!(text.contains("\"version\": 14"));
+        assert!(text.contains("\"version\": 15"));
         assert!(text.contains("OpenLight Demo Wash"), "types are embedded");
         let _ = fs::remove_file(&path);
     }
@@ -1766,13 +1828,13 @@ mod tests {
         let path = temp_path("future");
         fs::write(
             &path,
-            r#"{"format":"openlight-show","version":15,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
+            r#"{"format":"openlight-show","version":16,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
         )
         .unwrap();
         let error = Show::load(&path).unwrap_err();
         assert!(matches!(
             error,
-            ShowError::UnsupportedVersion { found: 15, .. }
+            ShowError::UnsupportedVersion { found: 16, .. }
         ));
         let _ = fs::remove_file(&path);
     }
@@ -1860,6 +1922,7 @@ mod tests {
             universe: 1,
             address: 3,
             home: BTreeMap::new(),
+            invert: Default::default(),
         });
         let problems = show.validate();
         assert!(
@@ -2686,7 +2749,7 @@ mod tests {
         assert!(universe.input_trigger.is_none());
         show.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 14"), "{saved}");
+        assert!(saved.contains("\"version\": 15"), "{saved}");
         assert!(saved.contains("\"merge\": \"Off\""), "{saved}");
         let _ = fs::remove_file(&path);
     }
@@ -2740,7 +2803,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains("\"version\": 14"), "{text}");
+        assert!(text.contains("\"version\": 15"), "{text}");
         assert!(text.contains("\"pages\""), "{text}");
         assert!(
             !text.contains("\"page\": 1"),

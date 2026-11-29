@@ -82,6 +82,7 @@ fn show_of(fixtures: u16, attributes: &[&str]) -> Show {
                 universe: index / per_universe + 1,
                 address: index % per_universe * attributes.len() as u16 + 1,
                 home: Default::default(),
+                invert: Default::default(),
             }
         })
         .collect();

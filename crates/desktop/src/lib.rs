@@ -6,6 +6,7 @@
 //! this model.
 
 pub mod model;
+pub mod patch;
 pub mod workspace;
 
 pub use model::{CommandHistory, Model};

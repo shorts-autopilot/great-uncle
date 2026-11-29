@@ -24,7 +24,7 @@ use dmx::DMX_SLOTS;
 use crate::desk::Masters;
 use crate::effect::EffectOutput;
 use crate::levels::{is_intensity, Levels};
-use crate::show::{Fixture, Show};
+use crate::show::{Axis, Fixture, Show};
 
 /// Where a rendered base value came from. The sheet prints these as `P`, `Pb`,
 /// `H` or `-`, which makes an unprogrammed but profile-coloured fixture legible.
@@ -275,6 +275,17 @@ pub fn render_with_highlight(
             }
             let level = stage.output_level(fixture, &channel.attribute);
             let raw = channel.raw16_from_level(level);
+            // Patch inverts flip the bytes for that axis, so a mirrored rig can
+            // be corrected without touching every cue.
+            let raw = if (channel.attribute.eq_ignore_ascii_case("Pan")
+                && fixture.invert.dmx(Axis::Pan))
+                || (channel.attribute.eq_ignore_ascii_case("Tilt")
+                    && fixture.invert.dmx(Axis::Tilt))
+            {
+                !raw
+            } else {
+                raw
+            };
             let offset = base + usize::from(channel.offset.saturating_sub(1));
             if offset < DMX_SLOTS {
                 slots[offset] = (raw >> 8) as u8;
@@ -298,7 +309,7 @@ mod tests {
     use crate::fixture_type::Channel;
     use crate::pools::Group;
     use crate::show::Fixture;
-    use crate::test_support::{demo_fixture_type, demo_show};
+    use crate::test_support::{demo_fixture_type, demo_moving_show, demo_show};
 
     fn masters() -> Masters {
         Masters::new()
@@ -463,6 +474,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dmx_invert_flips_the_axis_bytes() {
+        let mut show = demo_moving_show();
+        let programmer = programmer(&show, &[(1, "Pan", 0.25)]);
+        let normal = program(&show, &programmer, &masters());
+        show.fixtures[0].invert.pan_dmx = true;
+        let inverted = program(&show, &programmer, &masters());
+        let coarse = normal.slot(1, 1).unwrap();
+        assert_eq!(normal.slot(1, 2), Some(255));
+        assert_eq!(inverted.slot(1, 1), Some(255 - coarse));
+        assert_eq!(inverted.slot(1, 2), Some(0));
+    }
+
+    #[test]
     fn playback_drives_fixtures_with_an_empty_programmer() {
         let show = demo_show();
         let mut playback = Levels::new();
@@ -523,6 +547,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            invert: Default::default(),
         });
         show.groups.push(Group {
             number: 1,
@@ -611,6 +636,7 @@ mod tests {
             universe: 2,
             address: 1,
             home: Default::default(),
+            invert: Default::default(),
         });
         let programmer = programmer(&show, &[(1, "Dimmer", 1.0), (2, "Dimmer", 1.0)]);
         let mut masters = masters();
@@ -683,6 +709,7 @@ mod tests {
             universe: 1,
             address: 1,
             home: Default::default(),
+            invert: Default::default(),
         });
         show
     }
@@ -708,6 +735,7 @@ mod tests {
             universe: 1,
             address: 3,
             home: Default::default(),
+            invert: Default::default(),
         });
         let programmer = programmer(&show, &[(1, "Pan", 1.0)]);
         let frame = program(&show, &programmer, &masters());
@@ -737,6 +765,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            invert: Default::default(),
         });
         show
     }

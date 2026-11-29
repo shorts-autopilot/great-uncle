@@ -211,6 +211,12 @@ impl Model {
         self.act(app, &line)
     }
 
+    /// Run one finished line from a form (an insert, a tickbox, an import).
+    /// Forms are not board keys: they commit a line rather than building one.
+    pub fn run(&mut self, app: &App, command: &str) -> Result<CommandOutcome, CommandError> {
+        self.act(app, command)
+    }
+
     /// Choose the sequence whose transport buttons are shown, without running
     /// anything.
     pub fn select_sequence(&mut self, sequence: u16) {

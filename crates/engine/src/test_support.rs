@@ -110,6 +110,7 @@ pub fn demo_moving_show() -> Show {
         universe: 1,
         address: 1,
         home: Default::default(),
+        invert: Default::default(),
     });
     show
 }
@@ -125,6 +126,7 @@ pub fn demo_show() -> Show {
         universe: 1,
         address: 1,
         home: Default::default(),
+        invert: Default::default(),
     });
     show
 }
@@ -191,6 +193,7 @@ pub fn demo_cmy_show() -> Show {
         universe: 1,
         address: 1,
         home: Default::default(),
+        invert: Default::default(),
     });
     show
 }
@@ -264,6 +267,7 @@ pub fn demo_wheel_show() -> Show {
         universe: 1,
         address: 1,
         home: Default::default(),
+        invert: Default::default(),
     });
     show
 }

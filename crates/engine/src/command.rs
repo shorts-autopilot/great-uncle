@@ -18,7 +18,8 @@
 //! At Palette Color 3                      apply a palette to the selection
 //! Full | Off                              apply to the current selection
 //! Clear | Clear Values | Clear All
-//! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"]
+//! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"] [Name "Robin 1"]
+//! Fixture 1 Invert Pan|Tilt Dmx|Encoder [On|Off]
 //! Unpatch Fixture 1 Thru 3
 //! Clone Fixture 1 At 1.101 [Count 8] [Step 4]  copy a fixture across the rig
 //! Patch Check                             overlaps, gaps and overflow
@@ -101,7 +102,7 @@ use std::fmt;
 use crate::color::{self, ColorSpec};
 use crate::matricks::{AlignTransition, MatricksProperty, MAX_MATRICKS, MAX_SHUFFLE_SEED};
 use crate::playback::{Curve, ExecutorMode, Trigger};
-use crate::show::{InputPriority, InputTrigger, LossPolicy, MergeMode};
+use crate::show::{Axis, InputPriority, InputTrigger, LossPolicy, MergeMode};
 use crate::timecode::TimecodeSource;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -238,9 +239,17 @@ pub enum Command {
         address: u16,
         type_key: Option<String>,
         mode: Option<String>,
+        name: Option<String>,
     },
     Unpatch {
         fixtures: Vec<u16>,
+    },
+    /// `Fixture 1 Invert Pan Dmx [On|Off]`: flip a patch channel.
+    SetInvert {
+        fixtures: Vec<u16>,
+        axis: Axis,
+        encoder: bool,
+        on: bool,
     },
     /// `Clone Fixture 1 At 1.101 [Count 8] [Step 4]`.
     Clone {
@@ -1685,6 +1694,41 @@ impl Parser<'_> {
         if self.at_end() {
             return Ok(Command::Select(fixtures));
         }
+        if self.eat_word("invert") {
+            let axis = if self.eat_word("pan") {
+                Axis::Pan
+            } else if self.eat_word("tilt") {
+                Axis::Tilt
+            } else {
+                return Err(CommandError::with_hint(
+                    "`Invert` needs `Pan` or `Tilt`",
+                    "for example `Fixture 1 Invert Pan Dmx`",
+                ));
+            };
+            let encoder = if self.eat_word("encoder") || self.eat_word("enc") {
+                true
+            } else if self.eat_word("dmx") {
+                false
+            } else {
+                return Err(CommandError::with_hint(
+                    "`Invert` needs `Dmx` or `Encoder`",
+                    "for example `Fixture 1 Invert Tilt Dmx On`",
+                ));
+            };
+            let on = if self.eat_word("off") {
+                false
+            } else {
+                self.eat_word("on");
+                true
+            };
+            self.expect_end()?;
+            return Ok(Command::SetInvert {
+                fixtures,
+                axis,
+                encoder,
+                on,
+            });
+        }
         if self.eat_word("at") {
             let (attribute, source) = self.level_source()?;
             self.expect_end()?;
@@ -2542,11 +2586,14 @@ impl Parser<'_> {
 
         let mut type_key = None;
         let mut mode = None;
+        let mut name = None;
         loop {
             if self.eat_word("type") {
                 type_key = Some(self.name_token("fixture type")?);
             } else if self.eat_word("mode") {
                 mode = Some(self.name_token("mode")?);
+            } else if self.eat_word("name") {
+                name = Some(self.name_token("fixture name")?);
             } else if self.eat_word("at") {
                 // `At` may be repeated by habit; the address is already read.
             } else {
@@ -2560,6 +2607,7 @@ impl Parser<'_> {
             address,
             type_key,
             mode,
+            name,
         })
     }
 
@@ -3927,6 +3975,40 @@ mod tests {
                 address: 101,
                 type_key: Some("OpenLight Demo Wash".into()),
                 mode: Some("4ch".into()),
+                name: None,
+            }
+        );
+        assert_eq!(
+            command(r#"Patch Fixture 8 At 1.010 Type "Wash" Name "Robin 1""#),
+            Command::Patch {
+                fixture: 8,
+                universe: 1,
+                address: 10,
+                type_key: Some("Wash".into()),
+                mode: None,
+                name: Some("Robin 1".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_fixture_inverts() {
+        assert_eq!(
+            command("Fixture 1 Thru 3 Invert Pan Dmx Off"),
+            Command::SetInvert {
+                fixtures: vec![1, 2, 3],
+                axis: Axis::Pan,
+                encoder: false,
+                on: false,
+            }
+        );
+        assert_eq!(
+            command("Fixture 2 Invert Tilt Encoder"),
+            Command::SetInvert {
+                fixtures: vec![2],
+                axis: Axis::Tilt,
+                encoder: true,
+                on: true,
             }
         );
     }

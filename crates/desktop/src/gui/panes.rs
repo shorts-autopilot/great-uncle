@@ -551,36 +551,6 @@ impl Desktop {
             });
     }
 
-    fn patch(&mut self, ui: &mut Ui) {
-        let rows = &self.snapshot.listings.sheet;
-        if rows.is_empty() {
-            ui.label("No fixtures patched.");
-            return;
-        }
-        ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("patch")
-                    .num_columns(5)
-                    .striped(true)
-                    .spacing([12.0, 3.0])
-                    .show(ui, |ui| {
-                        for header in ["No.", "Name", "Type", "Mode", "Patch"] {
-                            ui.monospace(RichText::new(header).strong());
-                        }
-                        ui.end_row();
-                        for row in rows {
-                            ui.monospace(row.number.to_string());
-                            ui.monospace(&row.name);
-                            ui.monospace(&row.type_key);
-                            ui.monospace(&row.mode);
-                            ui.monospace(row.patch());
-                            ui.end_row();
-                        }
-                    });
-            });
-    }
-
     /// A command prompt and the last result, for the Command Line window.
     fn command_line(&mut self, ui: &mut Ui) {
         self.command_prompt(ui);

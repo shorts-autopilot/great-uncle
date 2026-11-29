@@ -32,7 +32,8 @@ use crate::input::InputMixer;
 use crate::journal::ReplayFrom;
 use crate::levels::Levels;
 use crate::listing::{
-    Listings, PlaybackRow, PoolRow, RowRun, SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
+    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RowRun,
+    SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
 };
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
@@ -46,7 +47,7 @@ use crate::playback::{
 use crate::pools::{Filter, Group, World};
 use crate::render::{self, Highlight, OutputFrame, Stage};
 use crate::show::{
-    Fixture, InputPriority, InputTrigger, LossPolicy, MergeMode, Show, MAX_FIXTURES,
+    Axis, Fixture, InputPriority, InputTrigger, LossPolicy, MergeMode, Show, MAX_FIXTURES,
     MAX_RATE_MASTER,
 };
 use crate::timecode::{
@@ -680,8 +681,15 @@ impl Engine {
                 address,
                 type_key,
                 mode,
-            } => self.patch(fixture, universe, address, type_key, mode),
+                name,
+            } => self.patch(fixture, universe, address, type_key, mode, name),
             Command::Unpatch { fixtures } => self.unpatch(fixtures),
+            Command::SetInvert {
+                fixtures,
+                axis,
+                encoder,
+                on,
+            } => self.set_invert(&fixtures, axis, encoder, on),
             Command::Clone {
                 fixture,
                 universe,
@@ -1566,6 +1574,7 @@ impl Engine {
         address: u16,
         type_key: Option<String>,
         mode_name: Option<String>,
+        name: Option<String>,
     ) -> Result<CommandOutcome, CommandError> {
         let available: Vec<String> = self
             .show
@@ -1679,17 +1688,25 @@ impl Engine {
             }
         }
 
-        let existed = self.show.fixture_index(number).is_some();
+        let existing = self.show.fixture(number).cloned();
+        let existed = existing.is_some();
         // Patching starts dark: a fresh fixture has an empty programmer, not a
-        // map of zeroes, so playback is free to drive it immediately.
+        // map of zeroes, so playback is free to drive it immediately. A re-patch
+        // keeps the operator's name, base look and inverts unless it names them.
         let fixture = Fixture {
             number,
-            name: fixture_type.name.clone(),
+            name: name
+                .or_else(|| existing.as_ref().map(|fixture| fixture.name.clone()))
+                .unwrap_or_else(|| fixture_type.name.clone()),
             type_key: fixture_type.key(),
             mode: mode.name.clone(),
             universe,
             address,
-            home: Default::default(),
+            home: existing
+                .as_ref()
+                .map(|fixture| fixture.home.clone())
+                .unwrap_or_default(),
+            invert: existing.map(|fixture| fixture.invert).unwrap_or_default(),
         };
         let mode_label = mode.name.clone();
 
@@ -1826,6 +1843,7 @@ impl Engine {
                 universe,
                 address: offset,
                 home: fixture.home.clone(),
+                invert: fixture.invert,
             });
             placed.push(range);
         }
@@ -2078,6 +2096,7 @@ impl Engine {
                 universe: row.universe,
                 address: row.address,
                 home: Default::default(),
+                invert: Default::default(),
             });
         }
         fixtures.sort_by_key(|fixture| fixture.number);
@@ -2734,6 +2753,7 @@ impl Engine {
                     mode: fixture.mode.clone(),
                     universe: fixture.universe,
                     address: fixture.address,
+                    invert: fixture.invert,
                     cells: Vec::new(),
                     colour: None,
                     error: None,
@@ -2939,11 +2959,49 @@ impl Engine {
     pub fn listings(&self) -> Listings {
         Listings {
             sheet: self.sheet_rows(),
+            types: self.fixture_type_rows(),
             playback: self.playback_rows(),
             pools: self.pool_rows(),
             timecode: self.timecode_rows(),
             status: self.status_lines(),
         }
+    }
+
+    /// Fixture types as the Patch window's library lists them: sorted by key,
+    /// with every mode and its channel offsets. Owned, so the UI can draw it
+    /// without the engine lock.
+    pub fn fixture_type_rows(&self) -> Vec<FixtureTypeRow> {
+        let mut types: Vec<&FixtureType> = self.show.fixture_types.iter().collect();
+        types.sort_by_key(|fixture_type| fixture_type.key().to_lowercase());
+        types
+            .into_iter()
+            .map(|fixture_type| FixtureTypeRow {
+                key: fixture_type.key(),
+                manufacturer: fixture_type.manufacturer.clone(),
+                name: fixture_type.name.clone(),
+                description: fixture_type.description.clone(),
+                modes: fixture_type
+                    .modes
+                    .iter()
+                    .map(|mode| {
+                        let mut channels: Vec<&Channel> = mode.channels.iter().collect();
+                        channels.sort_by_key(|channel| channel.offset);
+                        FixtureModeRow {
+                            name: mode.name.clone(),
+                            footprint: mode.footprint(),
+                            channels: channels
+                                .into_iter()
+                                .map(|channel| FixtureChannelRow {
+                                    offset: channel.offset,
+                                    fine_offset: channel.fine_offset,
+                                    attribute: channel.attribute.clone(),
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Compact state for the web remote. Built here, beside `Status`, so the
@@ -5824,6 +5882,36 @@ impl Engine {
         }
     }
 
+    /// `Fixture 1 Invert Pan Dmx [On|Off]`: store a patch invert.
+    fn set_invert(
+        &mut self,
+        fixtures: &[u16],
+        axis: Axis,
+        encoder: bool,
+        on: bool,
+    ) -> Result<CommandOutcome, CommandError> {
+        for number in fixtures {
+            if self.show.fixture(*number).is_none() {
+                return Err(CommandError::with_hint(
+                    format!("fixture {number} is not patched"),
+                    "`Sheet` lists the patched fixtures",
+                ));
+            }
+        }
+        let label = format_fixture_list(fixtures);
+        let kind = if encoder { "encoder" } else { "DMX" };
+        let state = if on { "on" } else { "off" };
+        let message = self.mutate(|show| {
+            for number in fixtures {
+                if let Some(index) = show.fixture_index(*number) {
+                    show.fixtures[index].invert.set(axis, encoder, on);
+                }
+            }
+            Ok(format!("{label} {} {kind} invert {state}", axis.label()))
+        })?;
+        Ok(CommandOutcome::message(message))
+    }
+
     /// `Fixture 1 Default …`: the base look below the programmer and playback.
     fn set_home(
         &mut self,
@@ -8673,7 +8761,8 @@ pub const HELP: &[&str] = &[
     "At Palette Color 3                     apply a stored palette",
     "At 50 / Full / Off                     apply to the current selection",
     "Clear | Clear Values | Clear All        selection / programmer values",
-    "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"]",
+    "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"] [Name \"<name>\"]",
+    "Fixture 1 Invert Pan|Tilt Dmx|Encoder [On|Off]   flip a patch channel",
     "Clone Fixture 1 At 1.101 [Count 8] [Step 4]   copy a fixture across the rig",
     "Patch Check / Patch Import \"rig.csv\"          check or replace the patch",
     "Report Patch|Cues|Palettes|Status|Show [<sequence>] \"file\"",
@@ -8999,6 +9088,7 @@ mod tests {
                 universe: 1,
                 address: 1 + (number - 1) * 4,
                 home: Default::default(),
+                invert: Default::default(),
             });
         }
         Engine::new(show)
@@ -9016,6 +9106,7 @@ mod tests {
                 universe: 1,
                 address: 1 + (number - 1) * 3,
                 home: Default::default(),
+                invert: Default::default(),
             });
         }
         Engine::new(show)
@@ -9034,6 +9125,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            invert: Default::default(),
         });
         Engine::new(show)
     }
@@ -9358,6 +9450,7 @@ mod tests {
             universe: 1,
             address: 1,
             home: Default::default(),
+            invert: Default::default(),
         });
         let mut engine = Engine::new(show);
         let error = engine.execute("Fixture 1 At 50").unwrap_err();
@@ -10730,6 +10823,7 @@ mod tests {
             universe: 1,
             address: 10,
             home: BTreeMap::new(),
+            invert: Default::default(),
         });
         let mut engine = Engine::new(show);
         engine.execute("Fixture 1").unwrap();
@@ -12147,6 +12241,7 @@ mod tests {
             universe: 1,
             address: 4,
             home: Default::default(),
+            invert: Default::default(),
         });
         show.groups.push(Group {
             number: 1,
@@ -12237,6 +12332,7 @@ mod tests {
             universe: 1,
             address: 2,
             home: Default::default(),
+            invert: Default::default(),
         });
         let mut engine = Engine::new(show);
         let text = engine.execute("Patch Check").unwrap().lines.join("\n");
