@@ -694,7 +694,11 @@ impl Desktop {
         let mut commands = Vec::new();
         let mut open_library = false;
         let mut commit = None;
+        // Reserve the footer before the table claims the rest of the window, or
+        // the scroll area fills the body and the button is drawn out of sight.
+        let table_height = (ui.available_height() - 44.0).max(80.0);
         ScrollArea::both()
+            .max_height(table_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Grid::new("patch-fixtures")
@@ -794,6 +798,13 @@ impl Desktop {
                             }
                             ui.end_row();
                         }
+                        if rows.is_empty() {
+                            ui.label(
+                                RichText::new("No fixtures patched. Insert one to build the rig.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
                     });
             });
 
@@ -809,13 +820,6 @@ impl Desktop {
                     self.patch.note = "Address must look like 1.001.".into();
                 }
             }
-        }
-        if rows.is_empty() {
-            ui.label(
-                RichText::new("No fixtures patched. Insert one to build the rig.")
-                    .small()
-                    .color(MUTED),
-            );
         }
         ui.separator();
         ui.horizontal(|ui| {
