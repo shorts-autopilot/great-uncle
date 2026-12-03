@@ -10,6 +10,8 @@
 //! needs a value produces a command (`Executor 1 At 63`), not a field write;
 //! `App` exposes the output status for telemetry but not the engine itself.
 
+pub mod library;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,6 +49,9 @@ pub struct AppOptions {
     pub desk: Option<PathBuf>,
     pub mvr: Option<PathBuf>,
     pub gdtf: Vec<PathBuf>,
+    /// Folder of user fixture types loaded before the show opens. `None`
+    /// leaves only the types already in the show.
+    pub library: Option<PathBuf>,
     /// `(universe, transport spec)`. Empty means one virtual universe.
     pub outputs: Vec<(u16, String)>,
     /// `(universe, input spec)`. Empty means no input readers.
@@ -69,6 +74,7 @@ impl Default for AppOptions {
             desk: None,
             mvr: None,
             gdtf: Vec::new(),
+            library: None,
             outputs: Vec::new(),
             inputs: Vec::new(),
             autosave: None,
@@ -293,6 +299,23 @@ impl App {
                     Err(error) => {
                         messages.push(format!("Warning: journal disabled: {error}"));
                     }
+                }
+            }
+        }
+
+        // The user's fixture library comes first, so a `--gdtf` file with the
+        // same name wins. Individual failures are warnings: one bad file must
+        // not stop the desk.
+        if let Some(directory) = &options.library {
+            for path in library::files_in(directory) {
+                let Some(line) = library::import_command(&path) else {
+                    continue;
+                };
+                if let Err(error) = engine.execute(&line) {
+                    messages.push(format!(
+                        "Warning: fixture library {}: {error}",
+                        path.display()
+                    ));
                 }
             }
         }
@@ -697,6 +720,34 @@ mod tests {
         assert_eq!(app.show_path(), Some(path.as_path()));
         app.stop();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_fixture_library_folder_is_loaded_into_the_show() {
+        let dir =
+            std::env::temp_dir().join(format!("openlight-app-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gdtf/openlight-demo-wash.gdtf");
+        std::fs::copy(gdtf, dir.join("wash.gdtf")).unwrap();
+
+        let app = App::load(AppOptions {
+            library: Some(dir.clone()),
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+
+        let types = app.snapshot().listings.types;
+        assert!(
+            types
+                .iter()
+                .any(|fixture_type| fixture_type.key == "OpenLight Demo Wash"),
+            "the user library should be in the show: {types:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

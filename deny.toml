@@ -39,6 +39,13 @@ allow = [
     "bzip2-1.0.6",
 ]
 
+# pollster 0.4 writes `Apache-2.0/MIT`, which is not a valid SPDX expression.
+# The crate is dual licensed; state it in SPDX form for the checker.
+[[licenses.clarify]]
+name = "pollster"
+expression = "MIT OR Apache-2.0"
+license-files = []
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

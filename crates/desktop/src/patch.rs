@@ -4,8 +4,6 @@
 //! `Model`, exactly like a key press, so the patch window never writes to the
 //! engine itself.
 
-use std::path::Path;
-
 /// Pan or Tilt, as the invert columns label them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -86,20 +84,6 @@ pub fn invert_command(fixture: u16, axis: Axis, encoder: bool, on: bool) -> Stri
         if encoder { "Encoder" } else { "Dmx" },
         if on { "On" } else { "Off" }
     )
-}
-
-/// The import line for a fixture type file, or `None` for another extension.
-pub fn import_command(path: &str) -> Option<String> {
-    let extension = Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())?
-        .to_ascii_lowercase();
-    let command = match extension.as_str() {
-        "gdtf" => "Import Gdtf",
-        "olft" => "Import Type",
-        _ => return None,
-    };
-    Some(format!("{command} {}", quote(path)))
 }
 
 /// `1.001`, the patch address as the console prints it.
@@ -224,19 +208,5 @@ mod tests {
             invert_command(7, Axis::Pan, true, false),
             "Fixture 7 Invert Pan Encoder Off"
         );
-    }
-
-    #[test]
-    fn an_import_picks_the_loader_from_the_extension() {
-        assert_eq!(
-            import_command("C:\\rigs\\wash.gdtf"),
-            Some("Import Gdtf \"C:\\rigs\\wash.gdtf\"".into())
-        );
-        assert_eq!(
-            import_command("rig.OLFT"),
-            Some("Import Type \"rig.OLFT\"".into())
-        );
-        assert_eq!(import_command("rig.csv"), None);
-        assert_eq!(import_command("rig"), None);
     }
 }

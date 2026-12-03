@@ -3,20 +3,23 @@
 //! The table lists patched fixtures and edits the address and the four inverts.
 //! `Insert New Fixture` opens the library over the whole screen, and picking a
 //! mode opens the insert form, which patches one line per fixture on Please.
-//! Every edit is command text run through `Model`; nothing writes to the engine
-//! directly.
+//! `Import Fixture Type` stores chosen files in the user library before running
+//! the matching import command. Every edit is command text run through `Model`;
+//! nothing writes to the engine directly.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use eframe::egui;
 use eframe::egui::{
     Align, Align2, Button, Color32, FontId, Key, Label, Layout, Margin, Rect, Response, RichText,
     ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, UiBuilder, Vec2,
 };
+use openlight_app::library::{import_command, install};
 use openlight_app::{FixtureTypeRow, SheetRow};
 use openlight_desktop::patch::{
-    first_free_address, first_free_fixture, format_address, import_command, invert_command,
-    overlaps, parse_address, patch_command, Axis, INVERTS,
+    first_free_address, first_free_fixture, format_address, invert_command, overlaps,
+    parse_address, patch_command, Axis, INVERTS,
 };
 
 use super::{Desktop, ACCENT, DANGER, MUTED, OK, SCREEN, WINDOW, WINDOW_HEADER, WINDOW_OUTLINE};
@@ -101,7 +104,6 @@ pub(super) struct PatchUi {
     search: String,
     type_key: Option<String>,
     mode: Option<String>,
-    upload: Option<String>,
     note: String,
     select_last: bool,
     form: Option<InsertForm>,
@@ -109,7 +111,7 @@ pub(super) struct PatchUi {
 }
 
 enum PatchAction {
-    Import(String),
+    Import(Vec<PathBuf>),
     Insert(Vec<String>),
 }
 
@@ -145,7 +147,6 @@ impl PatchUi {
         self.open = false;
         self.form = None;
         self.editing = None;
-        self.upload = None;
     }
 
     fn open_form(&mut self, types: &[FixtureTypeRow], rows: &[SheetRow]) {
@@ -224,23 +225,6 @@ impl PatchUi {
         types: &[FixtureTypeRow],
         rows: &[SheetRow],
     ) -> Option<PatchAction> {
-        // A dropped fixture type is the "upload" path that needs no file dialog.
-        let dropped = ui.ctx().input(|input| {
-            input
-                .raw
-                .dropped_files
-                .iter()
-                .find_map(|file| file.path.as_ref().map(|path| path.display().to_string()))
-        });
-        if let Some(path) = dropped {
-            if import_command(&path).is_some() {
-                self.upload = None;
-                return Some(PatchAction::Import(path));
-            }
-            self.note = "Drop a .gdtf or .olft fixture type.".into();
-        }
-
-        let mut upload = None;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Search").small().color(MUTED));
             let width = (ui.available_width() - 260.0).max(120.0);
@@ -253,38 +237,6 @@ impl PatchUi {
                 self.search.clear();
             }
         });
-        if let Some(path) = self.upload.as_mut() {
-            let mut import = false;
-            let mut cancel = false;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Fixture type file").small().color(MUTED));
-                ui.add(
-                    TextEdit::singleline(path)
-                        .desired_width(380.0)
-                        .hint_text("path to a .gdtf or .olft file"),
-                );
-                if ui.button("Import").clicked() {
-                    import = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    cancel = true;
-                }
-            });
-            ui.label(
-                RichText::new("Or drop the file anywhere in this window.")
-                    .small()
-                    .color(MUTED),
-            );
-            if import {
-                let path = self.upload.take().unwrap_or_default();
-                match import_command(&path) {
-                    Some(_) => upload = Some(path),
-                    None => self.note = "Use a .gdtf or .olft file.".into(),
-                }
-            } else if cancel {
-                self.upload = None;
-            }
-        }
         if !self.note.is_empty() {
             ui.label(RichText::new(&self.note).small().color(MUTED));
         }
@@ -368,7 +320,7 @@ impl PatchUi {
 
         let column_height = (ui.available_height() - 46.0).max(150.0);
         let gap = 6.0;
-        let column_width = ((ui.available_width() - gap * 2.0) / 3.0).max(140.0);
+        let column_width = ((ui.available_width() - gap * 3.0) / 4.0).max(120.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
 
@@ -469,43 +421,69 @@ impl PatchUi {
                                         clicked_mode = Some(mode.name.clone());
                                     }
                                 }
-                                ui.add_space(8.0);
-                                column_header(ui, "DMX layout");
-                                if let Some(mode) = fixture_type
-                                    .modes
-                                    .iter()
-                                    .find(|mode| Some(&mode.name) == self.mode.as_ref())
-                                {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} channel{}",
-                                            mode.footprint,
-                                            if mode.footprint == 1 { "" } else { "s" }
-                                        ))
-                                        .small()
-                                        .color(MUTED),
-                                    );
-                                    for channel in &mode.channels {
-                                        let fine = channel
-                                            .fine_offset
-                                            .map(|fine| format!(" (fine {fine})"))
-                                            .unwrap_or_default();
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{:>3}  {}{}",
-                                                channel.offset, channel.attribute, fine
-                                            ))
-                                            .monospace()
-                                            .small()
-                                            .color(Color32::from_gray(200)),
-                                        );
-                                    }
-                                }
                             } else {
                                 ui.label(
                                     RichText::new("No fixture type selected.")
                                         .small()
                                         .color(MUTED),
+                                );
+                            }
+                        });
+                },
+            );
+
+            ui.allocate_ui_with_layout(
+                Vec2::new(column_width, column_height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(column_width);
+                    column_header(ui, "DMX Layout");
+                    ScrollArea::vertical()
+                        .id_salt("patch-layout")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(column_width);
+                            // The click in the mode column above is applied after
+                            // the columns are drawn, so it wins here too.
+                            let active_mode = clicked_mode
+                                .as_deref()
+                                .or(self.mode.as_deref())
+                                .and_then(|name| {
+                                    selected_type.and_then(|fixture_type| {
+                                        fixture_type.modes.iter().find(|mode| mode.name == name)
+                                    })
+                                });
+                            let Some(mode) = active_mode else {
+                                let hint = if selected_type.is_some() {
+                                    "Select a mode to see its channels."
+                                } else {
+                                    "No fixture type selected."
+                                };
+                                ui.label(RichText::new(hint).small().color(MUTED));
+                                return;
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} channel{}",
+                                    mode.footprint,
+                                    if mode.footprint == 1 { "" } else { "s" }
+                                ))
+                                .small()
+                                .color(MUTED),
+                            );
+                            for channel in &mode.channels {
+                                let fine = channel
+                                    .fine_offset
+                                    .map(|fine| format!(" (fine {fine})"))
+                                    .unwrap_or_default();
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{:>3}  {}{}",
+                                        channel.offset, channel.attribute, fine
+                                    ))
+                                    .monospace()
+                                    .small()
+                                    .color(Color32::from_gray(200)),
                                 );
                             }
                         });
@@ -540,6 +518,7 @@ impl PatchUi {
                 .find(|mode| Some(&mode.name) == self.mode.as_ref())
         });
 
+        let mut import = None;
         ui.separator();
         ui.horizontal(|ui| {
             let description = selected_type
@@ -552,13 +531,13 @@ impl PatchUi {
                 if ui.add_enabled(enabled, Button::new("Select")).clicked() {
                     self.open_form(types, rows);
                 }
-                if ui.button("Insert New Fixture Type").clicked() {
-                    self.upload = Some(String::new());
+                if ui.button("Import Fixture Type").clicked() {
+                    import = pick_fixture_types();
                 }
             });
         });
 
-        upload.map(PatchAction::Import)
+        import.map(PatchAction::Import)
     }
 
     fn form_ui(
@@ -870,16 +849,25 @@ impl Desktop {
 
     fn patch_action(&mut self, action: PatchAction) {
         match action {
-            PatchAction::Import(path) => {
-                let Some(command) = import_command(&path) else {
-                    self.patch.note = "Use a .gdtf or .olft file.".into();
-                    return;
-                };
-                let result = self.model.run(&self.app, &command);
-                self.patch.note = self.model.message.clone();
-                if result.is_ok() {
-                    self.patch.select_last = true;
+            PatchAction::Import(paths) => {
+                let mut notes = Vec::new();
+                let mut stored = Vec::new();
+                for path in paths {
+                    match install(&path) {
+                        Ok(path) => stored.push(path),
+                        Err(error) => notes.push(error),
+                    }
                 }
+                for path in stored {
+                    let Some(command) = import_command(&path) else {
+                        continue;
+                    };
+                    if self.model.run(&self.app, &command).is_ok() {
+                        self.patch.select_last = true;
+                    }
+                    notes.push(self.model.message.clone());
+                }
+                self.patch.note = notes.join("  ");
             }
             PatchAction::Insert(commands) => {
                 let mut failure = None;
@@ -900,6 +888,14 @@ impl Desktop {
             }
         }
     }
+}
+
+/// The system file picker for fixture-type files.
+fn pick_fixture_types() -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .set_title("Import Fixture Type")
+        .add_filter("Fixture types", &["gdtf", "olft"])
+        .pick_files()
 }
 
 fn insert_commands(

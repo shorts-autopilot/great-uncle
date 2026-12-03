@@ -478,6 +478,7 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
         desk: options.desk.clone(),
         mvr: options.mvr.clone(),
         gdtf: options.gdtf.clone(),
+        library: None,
         outputs: options.outputs.clone(),
         inputs: options.inputs.clone(),
         autosave: options.autosave,

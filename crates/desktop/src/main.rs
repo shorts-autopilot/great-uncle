@@ -180,6 +180,9 @@ impl Args {
         if options.desk.is_some() && options.show.is_none() {
             return Err("--desk needs a show file".to_string());
         }
+        // The desktop is the front end that keeps a user fixture library; the
+        // console stays explicit so a script sees only what it asked for.
+        options.library = openlight_app::library::directory();
         Ok(Some(Args {
             options,
             headless_smoke,

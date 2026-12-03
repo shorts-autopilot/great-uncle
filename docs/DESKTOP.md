@@ -41,12 +41,16 @@ changes and at least every 250 ms, and drawing never holds the engine lock.
 The Patch window follows the desk's own flow. Its table shows FID, name, type,
 mode and address with the four invert boxes; right-click an address to edit it,
 and click a box to run the matching `Fixture n Invert ...` line. **Insert New
-Fixture** opens the library over the whole screen: manufacturer, fixture and
-mode columns, the mode's DMX layout, and **Insert New Fixture Type**, which
-imports a `.gdtf` or `.olft` path (typed or dropped). **Select** opens the insert
+Fixture** opens the library over the whole screen: manufacturer, fixture, mode
+and DMX-layout columns, and **Import Fixture Type**, which opens the system file
+picker. Chosen `.gdtf`/`.olft` files are copied into the user library at
+`~/.openlight/fixture-types` (or `$OPENLIGHT_LIBRARY`) and imported from there,
+and the desktop loads that folder at every start, so they stay available across
+shows and restarts. **Select** opens the insert
 form with type, mode, footprint, name, quantity, FID, IDType, CID and patch plus
 the desk keypad; **Please** patches the fixtures, so they appear in the table.
-The library is empty on a fresh show because the engine ships no profiles.
+The library is empty on a fresh installation because the engine ships no
+profiles.
 
 ```bash
 cargo run -p openlight-desktop --features gui

@@ -230,11 +230,13 @@ Enter re-patches that fixture at the new `universe.address`. The four inverts
 are click-to-toggle and run `Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
 
 **Insert New Fixture** covers the screen with the library browser: search,
-Show/Library tabs, manufacturer, fixture and mode columns, the selected mode's
-DMX layout, and a `Select` button. The library starts empty because this engine
-ships no fixture profiles; **Insert New Fixture Type** takes a `.gdtf` or
-`.olft` path (or a dropped file) and runs the same `Import Gdtf`/`Import Type`
-command the terminal accepts.
+Show/Library tabs, manufacturer, fixture, mode and DMX-layout columns, and a
+`Select` button. A fresh installation has no fixture profiles; **Import
+Fixture Type** opens the system file picker and copies the
+chosen `.gdtf`/`.olft` files into `~/.openlight/fixture-types` before running
+the same `Import Gdtf`/`Import Type` command the terminal accepts. The desktop
+loads that folder at every start, so imported profiles stay in the library
+across shows and restarts.
 
 Selecting a mode opens the insert form: fixture type, mode, footprint, name,
 quantity, FID, IDType, CID and patch, plus the desk keypad and Please. Layer and

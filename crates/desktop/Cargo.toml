@@ -15,8 +15,11 @@ path = "src/main.rs"
 default = []
 # The window. Kept off by default so Cargo test and the MSRV job never need a
 # display or a GL driver; release packaging turns it on explicitly.
-gui = ["dep:eframe"]
+gui = ["dep:eframe", "dep:rfd"]
 
 [dependencies]
 openlight-app = { path = "../app" }
 eframe = { version = "0.32.3", optional = true, default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+# The native file picker. The xdg-portal backend keeps the Linux build free of
+# GTK headers; Windows and macOS use their own system dialogs.
+rfd = { version = "0.15.4", optional = true, default-features = false, features = ["xdg-portal", "async-std"] }

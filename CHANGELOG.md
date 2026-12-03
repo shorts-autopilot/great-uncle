@@ -12,12 +12,15 @@ All notable changes to OpenLight are recorded here. The format follows
   mode, address and the four Pan/Tilt DMX and encoder invert boxes. Right-click
   an address to edit it; each box runs `Fixture n Invert Pan|Tilt Dmx|Encoder
   On|Off`. **Insert New Fixture** covers the screen with a fixture library
-  (search, Show/Library tabs, manufacturer, fixture and mode columns, DMX
-  channel layout) and **Insert New Fixture Type**, which imports a `.gdtf` or
-  `.olft` file that is typed or dropped. **Select** opens the insert form with
+  (search, Show/Library tabs, and manufacturer, fixture, mode and DMX layout
+  columns) and **Import Fixture Type**, which opens the system file picker,
+  copies the chosen `.gdtf`/`.olft` files into `~/.openlight/fixture-types` and
+  imports them there, so they are in the library on every later start.
+  **Select** opens the insert form with
   fixture type, mode, footprint, name, quantity, FID, IDType, CID, patch and the
-  desk keypad; Please patches the fixtures into the table. The library is empty
-  on a fresh show because no fixture profiles are presets. Show format v15 adds
+  desk keypad; Please patches the fixtures into the table. A fresh installation
+  has an empty library because no fixture profiles are presets. Show format v15
+  adds
   the per-fixture `invert` block; a v14 show loads with every flag off, and the
   DMX flags flip the rendered Pan and Tilt bytes.
 - A window workspace model for the desktop GUI: a 12 × 8 snap grid, 17 window
