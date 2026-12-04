@@ -3,7 +3,9 @@
 //! An import is copied into `~/.openlight/fixture-types` (or the folder named
 //! by `$OPENLIGHT_LIBRARY`), so it survives show changes and restarts. A
 //! desktop start loads every file in that folder into the show, which is what
-//! fills the Patch library browser.
+//! fills the Patch library browser. A small set of generic profiles ships with
+//! the app and is written there when missing, so a fresh install starts with a
+//! usable library.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,6 +89,50 @@ fn install_in(directory: &Path, source: &Path) -> Result<PathBuf, String> {
     Ok(destination)
 }
 
+/// Profiles that ship with the app: generic fixtures that cover the common
+/// cases, so the library is never empty on a fresh installation.
+const BUILT_IN: &[(&str, &str)] = &[
+    (
+        "generic-dimmer.olft",
+        include_str!("../fixtures/generic-dimmer.olft"),
+    ),
+    (
+        "generic-rgb-par.olft",
+        include_str!("../fixtures/generic-rgb-par.olft"),
+    ),
+    (
+        "generic-rgbw-par.olft",
+        include_str!("../fixtures/generic-rgbw-par.olft"),
+    ),
+    (
+        "generic-moving-wash.olft",
+        include_str!("../fixtures/generic-moving-wash.olft"),
+    ),
+    (
+        "generic-moving-spot.olft",
+        include_str!("../fixtures/generic-moving-spot.olft"),
+    ),
+];
+
+/// Write any built-in profile that is missing from `directory` and return the
+/// files written. A file already there is left alone, so an edit or an import
+/// under the same name wins.
+pub fn seed(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut written = Vec::new();
+    for (name, contents) in BUILT_IN {
+        let path = directory.join(name);
+        if path.exists() {
+            continue;
+        }
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
+        fs::write(&path, contents)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
 /// Every fixture-type file in a library folder, in name order.
 pub fn files_in(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(directory) else {
@@ -151,6 +197,36 @@ mod tests {
         fs::write(&source, b"no").unwrap();
         let error = install_in(&dir.join("types"), &source).unwrap_err();
         assert!(error.contains(".gdtf or .olft"), "{error}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn seeding_adds_the_built_ins_and_keeps_an_edited_file() {
+        let dir = temp_dir("seed");
+        let edited = dir.join("generic-dimmer.olft");
+        fs::write(&edited, b"mine").unwrap();
+
+        let written = seed(&dir).unwrap();
+
+        assert_eq!(written.len(), BUILT_IN.len() - 1);
+        assert_eq!(fs::read_to_string(&edited).unwrap(), "mine");
+        assert_eq!(files_in(&dir).len(), BUILT_IN.len());
+        assert!(
+            seed(&dir).unwrap().is_empty(),
+            "a second start writes nothing"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_built_in_profile_is_a_valid_fixture_type() {
+        let dir = temp_dir("seed-valid");
+        seed(&dir).unwrap();
+
+        for path in files_in(&dir) {
+            engine::FixtureTypeFile::from_file(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 

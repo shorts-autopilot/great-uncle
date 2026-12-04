@@ -49,8 +49,10 @@ and the desktop loads that folder at every start, so they stay available across
 shows and restarts. **Select** opens the insert
 form with type, mode, footprint, name, quantity, FID, IDType, CID and patch plus
 the desk keypad; **Please** patches the fixtures, so they appear in the table.
-The library is empty on a fresh installation because the engine ships no
-profiles.
+On a fresh installation the desktop writes a small built-in set of generic
+profiles into the library — Dimmer, RGB PAR, RGBW PAR, moving wash and moving
+spot — so there is always something to patch. A file already in the folder is
+left alone, so an edited or imported profile under the same name wins.
 
 ```bash
 cargo run -p openlight-desktop --features gui

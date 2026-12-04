@@ -704,16 +704,6 @@ impl Desktop {
                         }
                         ui.end_row();
 
-                        // The universe strip the desk shows above the fixtures.
-                        for text in ["None", "Univ", "1 Universal", "1 Default"] {
-                            ui.label(RichText::new(text).small().color(MUTED));
-                        }
-                        ui.label("");
-                        for _ in 0..4 {
-                            ui.label("");
-                        }
-                        ui.end_row();
-
                         for row in &rows {
                             ui.label(
                                 RichText::new(row.number.to_string())

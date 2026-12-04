@@ -19,7 +19,11 @@ All notable changes to OpenLight are recorded here. The format follows
   **Select** opens the insert form with
   fixture type, mode, footprint, name, quantity, FID, IDType, CID, patch and the
   desk keypad; Please patches the fixtures into the table. A fresh installation
-  has an empty library because no fixture profiles are presets. Show format v15
+  is seeded with a small built-in Generic set — Dimmer, RGB PAR, RGBW PAR,
+  moving wash and moving spot — and a profile already in the folder is never
+  overwritten. The patch table no longer draws the universe strip as a fixture
+  row: universes are read from the patch address and the fixture list holds only
+  fixtures. Show format v15
   adds
   the per-fixture `invert` block; a v14 show loads with every flag off, and the
   DMX flags flip the rendered Pan and Tilt bytes.

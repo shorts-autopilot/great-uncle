@@ -183,6 +183,13 @@ impl Args {
         // The desktop is the front end that keeps a user fixture library; the
         // console stays explicit so a script sees only what it asked for.
         options.library = openlight_app::library::directory();
+        if let Some(directory) = &options.library {
+            // A fresh folder gets the built-in profiles; anything already
+            // there is left alone.
+            if let Err(error) = openlight_app::library::seed(directory) {
+                eprintln!("warning: fixture library: {error}");
+            }
+        }
         Ok(Some(Args {
             options,
             headless_smoke,

@@ -224,14 +224,17 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 ### The Patch window
 
 The fixture list is the grandMA3 patch table: FID, name, fixture type, mode,
-address, and the Pan/Tilt DMX and encoder invert boxes, with the universe strip
-above the rows. A right-click on the address opens an inline field; pressing
+address, and the Pan/Tilt DMX and encoder invert boxes. The list holds fixtures
+only; a universe is read from the patch address rather than listed as a row.
+A right-click on the address opens an inline field; pressing
 Enter re-patches that fixture at the new `universe.address`. The four inverts
 are click-to-toggle and run `Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
 
 **Insert New Fixture** covers the screen with the library browser: search,
 Show/Library tabs, manufacturer, fixture, mode and DMX-layout columns, and a
-`Select` button. A fresh installation has no fixture profiles; **Import
+`Select` button. A fresh installation is seeded with a small built-in Generic
+set (Dimmer, RGB PAR, RGBW PAR, moving wash, moving spot) that is only written
+when the file is missing; **Import
 Fixture Type** opens the system file picker and copies the
 chosen `.gdtf`/`.olft` files into `~/.openlight/fixture-types` before running
 the same `Import Gdtf`/`Import Type` command the terminal accepts. The desktop

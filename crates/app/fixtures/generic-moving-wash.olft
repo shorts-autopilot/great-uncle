@@ -1,0 +1,109 @@
+{
+  "format": "openlight-fixture-type",
+  "version": 1,
+  "manufacturer": "Generic",
+  "name": "Moving Wash",
+  "description": "A 12-channel LED moving wash: 16-bit pan and tilt, RGBW, zoom, focus and strobe.",
+  "attributes": [
+    { "name": "Pan", "pretty": "Pan", "feature": "Position", "unit": "Degree" },
+    { "name": "Tilt", "pretty": "Tilt", "feature": "Position", "unit": "Degree" },
+    { "name": "Dimmer", "pretty": "Dimmer", "feature": "Dimmer", "unit": "Percent" },
+    { "name": "ColorAdd_R", "pretty": "Red", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_G", "pretty": "Green", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_B", "pretty": "Blue", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_W", "pretty": "White", "feature": "Color", "unit": "Percent" },
+    { "name": "Zoom", "pretty": "Zoom", "feature": "Beam", "unit": "Degree" },
+    { "name": "Focus", "pretty": "Focus", "feature": "Beam", "unit": "Percent" },
+    { "name": "Strobe", "pretty": "Strobe", "feature": "Beam", "unit": "Percent" }
+  ],
+  "modes": [
+    {
+      "name": "12ch",
+      "channels": [
+        {
+          "offset": 1,
+          "fine_offset": 2,
+          "attribute": "Pan",
+          "default_raw": 128,
+          "functions": [
+            { "name": "Pan", "dmx_from": 0, "dmx_to": 255, "physical_from": -270, "physical_to": 270 }
+          ]
+        },
+        {
+          "offset": 3,
+          "fine_offset": 4,
+          "attribute": "Tilt",
+          "default_raw": 128,
+          "functions": [
+            { "name": "Tilt", "dmx_from": 0, "dmx_to": 255, "physical_from": -135, "physical_to": 135 }
+          ]
+        },
+        {
+          "offset": 5,
+          "attribute": "Dimmer",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Dimmer", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 6,
+          "attribute": "ColorAdd_R",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 7,
+          "attribute": "ColorAdd_G",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 8,
+          "attribute": "ColorAdd_B",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 9,
+          "attribute": "ColorAdd_W",
+          "default_raw": 0,
+          "functions": [
+            { "name": "White", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 10,
+          "attribute": "Zoom",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Zoom", "dmx_from": 0, "dmx_to": 255, "physical_from": 10, "physical_to": 60 }
+          ]
+        },
+        {
+          "offset": 11,
+          "attribute": "Focus",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Focus", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 12,
+          "attribute": "Strobe",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Strobe", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        }
+      ]
+    }
+  ],
+  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0 }
+}
