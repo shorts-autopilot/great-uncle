@@ -124,7 +124,7 @@ each body offers, so the catalogue is not a claim about a deferred window.
 
 | Window | Intended source | Intended actions |
 |---|---|---|
-| **Fixture Sheet** | `Listings.sheet` | Select, Home, Default, At |
+| **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` | Select sequence, Go |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
 | **Pools** | `Listings.pools` | Use/Off, delete |
@@ -209,7 +209,8 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 
 | Pane | Source |
 | --- | --- |
-| Fixture Sheet, Patch | `listings.sheet`, with `Sel`/`Home`/`Def` and an `At` level |
+| Fixture Sheet | `listings.sheet_table`: one row per fixture and one column per attribute the show uses |
+| Patch | `listings.sheet` and `listings.types`, with the address editor and the four inverts |
 | Sequence Sheet | `listings.playback`, one row per cue, plus `Go`/`Back`/`Pause`/`Release` |
 | Playbacks | `desk.executors` as nine faders plus the grand master |
 | Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools`, filtered by kind, with `Use`/`Off` and `Del` |

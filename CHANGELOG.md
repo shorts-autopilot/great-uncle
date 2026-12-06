@@ -111,6 +111,12 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Changed
 
+- The Fixture Sheet is one table and nothing else: Name, FID and Patch, then a
+  column for every parameter the patched fixtures use (dimmer, pan/tilt, colour,
+  gobo, beam and the rest), with each fixture's current rendered level in its
+  row. Columns follow the desk's palette-pool order, a mode without an attribute
+  leaves its cell empty, and the old selection/At/Default controls, colour
+  swatch and Type/Mode/Output columns are gone.
 - The desktop window opens on the bare canvas. The top bar, left control rail,
   command line and every window body are removed while the surrounding UI is
   rebuilt one piece at a time; the screen, its 12 × 8 grid drawn as dotted cell

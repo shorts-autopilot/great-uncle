@@ -33,7 +33,7 @@ use crate::journal::ReplayFrom;
 use crate::levels::Levels;
 use crate::listing::{
     FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RowRun,
-    SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
+    SheetCell, SheetRow, SheetTable, TimecodeRow, TimecodeRowKind,
 };
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
@@ -2755,7 +2755,6 @@ impl Engine {
                     address: fixture.address,
                     invert: fixture.invert,
                     cells: Vec::new(),
-                    colour: None,
                     error: None,
                 };
                 let (fixture_type, mode) = match self.show.mode_for(fixture) {
@@ -2775,14 +2774,11 @@ impl Engine {
                     }
                     row.cells.push(SheetCell {
                         source: stage.source(fixture, &channel.attribute),
+                        key: channel.attribute.clone(),
+                        pool: palette::pool_for(fixture_type, &channel.attribute),
                         attribute: fixture_type.pretty_attribute(&channel.attribute),
                         level: percent,
                     });
-                }
-                if let Some(colour) =
-                    color::swatch(mode, |attribute| stage.level(fixture, attribute))
-                {
-                    row.colour = Some(colour.bytes());
                 }
                 row
             })
@@ -2957,8 +2953,11 @@ impl Engine {
 
     /// Every listing, built under the caller's engine lock.
     pub fn listings(&self) -> Listings {
+        let sheet = self.sheet_rows();
+        let sheet_table = SheetTable::from_rows(&sheet);
         Listings {
-            sheet: self.sheet_rows(),
+            sheet,
+            sheet_table,
             types: self.fixture_type_rows(),
             playback: self.playback_rows(),
             pools: self.pool_rows(),
@@ -12812,7 +12811,6 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row.patch(), "1.001");
-        assert_eq!(row.colour, Some([255, 0, 0]));
         let dimmer = row
             .cells
             .iter()
@@ -12837,6 +12835,64 @@ mod tests {
             engine.execute("Status").unwrap().lines,
             "the status pane and the command share one formatter"
         );
+    }
+
+    #[test]
+    fn the_listings_fold_one_sheet_table_from_the_same_rows() {
+        let mut show = demo_show();
+        let moving = demo_moving_type();
+        let moving_key = moving.key();
+        show.fixture_types.push(moving);
+        show.fixtures.push(Fixture {
+            number: 2,
+            name: "Demo Moving".into(),
+            type_key: moving_key,
+            mode: "3ch".into(),
+            universe: 1,
+            address: 5,
+            home: Default::default(),
+            invert: Default::default(),
+        });
+        // An unreadable mode still gets a row, marked with its error.
+        show.fixtures.push(Fixture {
+            number: 3,
+            name: "Broken".into(),
+            type_key: "OpenLight Demo Wash".into(),
+            mode: "nope".into(),
+            universe: 1,
+            address: 10,
+            home: Default::default(),
+            invert: Default::default(),
+        });
+        let mut engine = Engine::new(show);
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 60").unwrap();
+        engine.execute("Fixture 2 At Pan 30").unwrap();
+
+        let listings = engine.listings();
+        let table = &listings.sheet_table;
+        assert_eq!(table.rows.len(), listings.sheet.len());
+        let labels: Vec<&str> = table
+            .columns
+            .iter()
+            .map(|column| column.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            ["Dimmer", "Pan", "Red", "Green", "Blue", "Gobo"],
+            "intensity, position, colour, gobo"
+        );
+        assert_eq!(
+            table.rows[0].levels,
+            [Some(80), None, Some(60), Some(0), Some(0), None]
+        );
+        assert_eq!(
+            table.rows[1].levels,
+            [None, Some(30), None, None, None, Some(0)]
+        );
+        assert_eq!(table.rows[0].patch(), "1.001");
+        assert!(table.rows[2].error.is_some());
+        assert!(table.rows[2].levels.iter().all(Option::is_none));
     }
 
     #[test]
@@ -12933,7 +12989,6 @@ mod tests {
         assert_eq!(engine.desk.programmer.get(1, "ColorAdd_G"), Some(0.0));
         assert_eq!(engine.desk.programmer.get(1, "ColorAdd_B"), Some(0.0));
         assert_eq!(engine.desk.selection, vec![1]);
-        assert_eq!(engine.sheet_rows()[0].colour, Some([255, 0, 0]));
     }
 
     #[test]
@@ -12944,7 +12999,6 @@ mod tests {
         assert_eq!(engine.desk.programmer.get(1, "ColorSub_C"), Some(0.0));
         assert_eq!(engine.desk.programmer.get(1, "ColorSub_M"), Some(1.0));
         assert_eq!(engine.desk.programmer.get(1, "ColorSub_Y"), Some(1.0));
-        assert_eq!(engine.sheet_rows()[0].colour, Some([255, 0, 0]));
 
         let listing = engine.execute("Color").unwrap();
         assert!(listing.lines[0].contains("subtractive"), "{listing:?}");
@@ -12959,7 +13013,6 @@ mod tests {
         assert!(outcome.lines[0].contains("set 4 \"Blue\""), "{outcome:?}");
         let level = engine.desk.programmer.get(1, "ColorWheel1").unwrap();
         assert!((level - 0.7).abs() < 1e-9, "the set midpoint, got {level}");
-        assert_eq!(engine.sheet_rows()[0].colour, Some([0, 0, 255]));
 
         let listing = engine.execute("Color").unwrap();
         assert!(

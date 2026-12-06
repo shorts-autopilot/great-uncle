@@ -46,7 +46,7 @@ surface, item 16), and both call `App`.
 pub struct Snapshot {
     pub revision: u64,
     pub show_name: String,
-    pub listings: Listings,     // sheet rows, playback rows, pool rows, timecode rows, status lines
+    pub listings: Listings,     // sheet table and rows, playback, pools, timecode, status
     pub frame: OutputFrame,     // for level meters / channel grid
     pub desk: DeskView,         // selection, blind, blackout, lock, preview, tempo
     pub playing: Vec<PlaybackView>,
@@ -87,7 +87,7 @@ framework" is the decision most expensive to reverse.
 
 | Pane | Data | Actions |
 |---|---|---|
-| Sheet | fixture rows with level/colour/position and source (`P`/`Pb`/`H`) | select, `At`, `Home`, `Default` |
+| Sheet | one row per fixture: name, FID, patch and one column per parameter the show uses, with its current level | read-only |
 | Playback | sequences, cues with trigger/timing, executor faders | `Go`, `Back`, `Pause`, `Release`, fader drag, flash |
 | Pools | palettes, groups, worlds, filters, effects | apply, activate, delete |
 | Timecode | tracks, events, markers, playhead | start/stop/locate, add event |
@@ -97,10 +97,9 @@ framework" is the decision most expensive to reverse.
   vertical sliders with a keyboard step of 5% and a mouse drag; a fader is the
   only widget that writes a value continuously, and it is throttled to 30 Hz
   with the latest value winning.
-- Colour: the sheet shows a colour swatch per fixture when the mode has
-  `ColorAdd_*`, computed from the current levels (not from a palette), so the
-  operator sees the rig, not the palette. Item 19 extends the same swatch to
-  CMY and colour-wheel modes; the window needed no change for it.
+- Colour: `Color` (item 19) resolves each fixture's own system into levels, and
+  the sheet shows those levels as parameter columns rather than a separate
+  swatch, so the operator reads the rig, not a palette.
 - The command line is always present and always the source of truth: every
   action a widget performs is echoed there, so a mouse user learns the commands
   and a keyboard user is never blocked by a missing widget.

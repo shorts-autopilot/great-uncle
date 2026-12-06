@@ -71,6 +71,19 @@ pub fn pool_for(fixture_type: &FixtureType, attribute: &str) -> String {
     canonical_pool(guess_pool(attribute))
 }
 
+/// Desk order for a Fixture Sheet column, by pool: intensity first, then
+/// position, colour, gobo, beam and the rest. An unknown pool sorts last.
+pub fn pool_rank(pool: &str) -> u8 {
+    match pool {
+        "Dimmer" => 0,
+        "Position" => 1,
+        "Color" => 2,
+        "Gobo" => 3,
+        "Beam" => 4,
+        _ => 5,
+    }
+}
+
 /// Attribute name prefixes used when a profile has no feature metadata.
 fn guess_pool(attribute: &str) -> &'static str {
     let lower = attribute.to_ascii_lowercase();

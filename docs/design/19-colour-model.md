@@ -50,9 +50,9 @@ Fixture 3  wheel  set 2 "Red"  #FF0000
 - On a colour wheel an exact name match wins; otherwise the nearest set whose
   name resolves to a colour is chosen. Index and quoted-name addressing from
   item 08 is unchanged.
-- `Sheet`'s swatch and the GUI's follow the mode's own system (additive with
-  white, subtractive, or the current wheel set), so the swatch shows the rig,
-  not an assumption.
+- `Color` follows the mode's own system (additive with white, subtractive, or
+  the current wheel set), so the reported colour is the rig's, not an
+  assumption.
 - Palettes and cues are untouched: a palette captures the levels the colour
   command wrote, per fixture type, exactly as before. No show or desk field is
   added, so the show stays v12 and the desk stays v1.
@@ -79,7 +79,7 @@ pub enum ColorSpec {
 ```
 
 - `Rgb` is sRGB-encoded `0..=1`, the space DMX RGB levels already mean on a
-  desk and the space the GUI swatch displays. There is one space for the whole
+  desk and the space `Color` reports its hex in. There is one space for the whole
   desk; a colour-managed pipeline is out of scope.
 - Conversions are the plain ones, deliberately: `C = 1 - R`, the standard HSB
   formula, and the Planckian-locus approximation for Kelvin, normalised so the
@@ -152,11 +152,11 @@ The renderer does not change. Colour is still levels on channels, so 16-bit
 attributes, home, effects, timing, MSO/MIB and palettes all keep working; the
 colour model only decides which attributes to write.
 
-`Stage` remains the single source of rendered values. `sheet_rows()` computes
-the swatch with `color::swatch(mode, level)` from the same rendered levels it
-prints in the cells, and `Color`'s listing uses the same function. The sheet
-and the listing therefore cannot disagree, and the GUI inherits the fix through
-`SheetRow.colour` with no GUI change.
+`Stage` remains the single source of rendered values. `Color`'s listing computes
+the swatch with `color::swatch(mode, level)` from the same rendered levels
+`Sheet` prints in its cells, so the listing and the sheet cannot disagree. The
+Fixture Sheet shows those levels as parameter columns and draws no swatch of its
+own.
 
 `Color`'s listing prints the system, the component values (including `W` when
 the mode has it), and the resulting hex:
@@ -190,10 +190,10 @@ existing journal, undo, autosave and cue capture already understand.
    check the active filter for each attribute, write through
    `edit_programmer`, keep the selection, and append wheel choices to the
    message. Add the listing and the `Help` lines.
-5. Replace the sheet's `ColorAdd_*`-only swatch with `color::swatch`; add the
-   CMY and wheel sheet tests.
+5. Compute `Color`'s swatch with `color::swatch` for the mode's own system;
+   add the CMY and wheel tests.
 6. Document: this design, the roadmap entry, a `PHASE5.md` section, the
-   `DESKTOP.md` swatch sentence and an unreleased `CHANGELOG.md` entry.
+   `DESKTOP.md` pane sentence and an unreleased `CHANGELOG.md` entry.
    Regenerate `COMPLETENESS.md` after adding `color` to the parser keyword list.
 
 ## Tests
@@ -221,7 +221,7 @@ existing journal, undo, autosave and cue capture already understand.
   lists every selected fixture's system and hex; the group form works; a mixed
   selection with one unsupported fixture fails atomically and leaves the
   programmer empty; an intensity filter refuses the colour and names
-  `ColorAdd_R`; `Sheet` reports the CMY and wheel swatches; storing a colour in
+  `ColorAdd_R`; `Color` reports the CMY and wheel colours; storing a colour in
   a palette keeps the fixture's own system.
 - **show** — no format change, so there is no new upgrade test; the existing
   save/load and palette round-trips cover the values the command writes.
@@ -232,17 +232,17 @@ existing journal, undo, autosave and cue capture already understand.
   spectrum; a three-byte sRGB approximation would claim more than it knows, and
   a vendor library is a data-maintenance project of its own.
 - **No colour picker UI.** The command line is the only entry point; item 18's
-  GUI gains the corrected swatch, not a picker.
+  GUI shows the colour levels, not a picker.
 - **No CIE-managed space, chromatic adaptation or spectral mixing.** One sRGB
   space, plainly documented.
 - **No automatic CTO/CTB attribute writes.** A Kelvin value is baked into RGB;
   a profile's dedicated `CTO`/`CTB` channel has profile-specific units and
   stays addressable with item 08's set syntax.
-- **No attribute-name aliases.** The old sheet swatch also read `Red`,
+- **No attribute-name aliases.** Older builds' sheet swatch also read `Red`,
   `Color_R` and similar as a convenience. The model uses the GDTF standard
-  triples only, so `Color` and the swatch can never disagree about what a
-  fixture's system is; a hand-built profile should name its channels
-  `ColorAdd_*` or `ColorSub_*`.
+  triples only, so `Color` and the sheet's colour columns can never disagree
+  about what a fixture's system is; a hand-built profile should name its
+  channels `ColorAdd_*` or `ColorSub_*`.
 - **No per-fixture colour calibration.** A fixture's DMX levels are assumed to
   match the desk's sRGB space.
 - **No abstract palette colours.** Palettes remain type-keyed physical levels,

@@ -117,7 +117,7 @@ impl WindowKind {
 
     pub fn description(self) -> &'static str {
         match self {
-            WindowKind::FixtureSheet => "Patched fixtures, levels and colour",
+            WindowKind::FixtureSheet => "Every fixture's current parameter values",
             WindowKind::SequenceSheet => "Cues, triggers, timings and values",
             WindowKind::Playbacks => "Nine executor faders and the grand master",
             WindowKind::Pools => "Palettes, groups, worlds, filters and effects",

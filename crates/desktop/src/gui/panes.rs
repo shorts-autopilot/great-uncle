@@ -8,7 +8,10 @@
 //! [`Model`]: openlight_desktop::Model
 
 use eframe::egui;
-use eframe::egui::{Color32, Key, Label, RichText, ScrollArea, Sense, TextEdit, TextStyle, Ui};
+use eframe::egui::{
+    Align, Align2, Color32, FontId, Key, Label, Layout, Rect, RichText, ScrollArea, Sense,
+    TextEdit, TextStyle, Ui, Vec2,
+};
 use openlight_app::{format_cue_number, PlaybackRow, TimecodeRowKind};
 use openlight_desktop::model::{
     cue_command, delete_command, playback_command, pool_command, step_percent,
@@ -20,6 +23,20 @@ use openlight_desktop::workspace::WindowKind::{
 };
 
 use super::{Desktop, ACCENT, DANGER, MUTED, OK};
+
+/// Fixture-sheet column widths, in points. Name, FID and Patch keep a fixed
+/// width so a wide rig stays lined up; a parameter column instead sizes itself
+/// to its header, and is never narrower than `SHEET_LEVEL_WIDTH`.
+const SHEET_NAME_WIDTH: f32 = 180.0;
+const SHEET_FID_WIDTH: f32 = 44.0;
+const SHEET_PATCH_WIDTH: f32 = 60.0;
+const SHEET_LEVEL_WIDTH: f32 = 36.0;
+const SHEET_ROW_HEIGHT: f32 = 17.0;
+const SHEET_NAME: Color32 = Color32::from_gray(222);
+const SHEET_VALUE: Color32 = Color32::from_gray(226);
+const SHEET_MUTED: Color32 = Color32::from_gray(140);
+const SHEET_HEADER: Color32 = Color32::from_gray(198);
+const SHEET_IDENTIFIER: Color32 = Color32::from_gray(190);
 
 impl Desktop {
     /// Draw the pane for one window kind from the current snapshot.
@@ -45,95 +62,76 @@ impl Desktop {
         }
     }
 
-    fn sheet(&mut self, ui: &mut Ui) {
-        let rows = &self.snapshot.listings.sheet;
-        let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Selection:");
-            ui.add(egui::Slider::new(&mut self.at_level, 0.0..=100.0).text("%"));
-            if ui.button("At").clicked() {
-                action = Some(format!("At {}", self.at_level.round() as i64));
-            }
-            ui.label("Default:");
-            ui.add(
-                TextEdit::singleline(&mut self.default_attribute)
-                    .desired_width(70.0)
-                    .hint_text("attr"),
-            );
-            ui.add(
-                TextEdit::singleline(&mut self.default_value)
-                    .desired_width(50.0)
-                    .hint_text("value"),
-            );
-        });
-        let default_attribute = self.default_attribute.trim().to_string();
-        let default_value = self.default_value.trim().to_string();
-        if rows.is_empty() {
+    /// The Fixture Sheet is only a table: every patched fixture as a row and
+    /// every attribute the show uses as a column, so the whole rig's current
+    /// output reads at a glance.
+    fn sheet(&self, ui: &mut Ui) {
+        let table = &self.snapshot.listings.sheet_table;
+        if table.rows.is_empty() {
             ui.label("No fixtures patched.");
             return;
         }
         ScrollArea::both()
+            .id_salt("fixture-sheet")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("sheet")
-                    .num_columns(8)
+                // A parameter column is as wide as its own header, so a long
+                // attribute name never runs into its neighbour.
+                let widths: Vec<f32> = table
+                    .columns
+                    .iter()
+                    .map(|column| sheet_param_width(ui, &column.label))
+                    .collect();
+                egui::Grid::new("fixture-sheet-grid")
+                    .num_columns(3 + table.columns.len())
                     .striped(true)
-                    .spacing([12.0, 3.0])
+                    .spacing([10.0, 1.0])
+                    .min_col_width(0.0)
                     .show(ui, |ui| {
-                        for header in [
-                            "", "No.", "Name", "Type", "Mode", "Patch", "Output", "Colour",
-                        ] {
-                            ui.monospace(RichText::new(header).strong());
+                        sheet_header(ui, "Name", SHEET_NAME_WIDTH, false);
+                        sheet_header(ui, "FID", SHEET_FID_WIDTH, false);
+                        sheet_header(ui, "Patch", SHEET_PATCH_WIDTH, false);
+                        for (column, width) in table.columns.iter().zip(&widths) {
+                            sheet_header(ui, &column.label, *width, true);
                         }
                         ui.end_row();
-                        for row in rows {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Sel").clicked() {
-                                    action = Some(format!("Fixture {}", row.number));
-                                }
-                                if ui.small_button("Home").clicked() {
-                                    action = Some(format!("Fixture {} Home", row.number));
-                                }
-                                if ui.small_button("Def").clicked() {
-                                    action = Some(if default_attribute.is_empty()
-                                        || default_value.is_empty()
-                                    {
-                                        format!("Fixture {} Default", row.number)
-                                    } else {
-                                        format!(
-                                            "Fixture {} Default {default_attribute} {default_value}",
-                                            row.number
+
+                        for row in &table.rows {
+                            // A fixture whose mode cannot be read has no
+                            // parameters; mark its name and explain on hover
+                            // rather than leaving a silently blank row.
+                            let (name_colour, name_hint) = match &row.error {
+                                Some(error) => (DANGER, error.as_str()),
+                                None => (SHEET_NAME, row.name.as_str()),
+                            };
+                            // Left-aligned and clipped to the column, like every
+                            // other cell; a centred name would drift with its
+                            // length.
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(SHEET_NAME_WIDTH, SHEET_ROW_HEIGHT),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(&row.name)
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(name_colour),
                                         )
-                                    });
-                                }
-                            });
-                            ui.monospace(row.number.to_string());
-                            ui.monospace(&row.name);
-                            ui.monospace(&row.type_key);
-                            ui.monospace(&row.mode);
-                            ui.monospace(row.patch());
-                            ui.monospace(row.output());
-                            match row.colour {
-                                Some([red, green, blue]) => {
-                                    let (rect, _) =
-                                        ui.allocate_exact_size(egui::vec2(16.0, 14.0), Sense::hover());
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        2.0,
-                                        Color32::from_rgb(red, green, blue),
-                                    );
-                                }
-                                None => {
-                                    ui.monospace("-");
-                                }
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(name_hint);
+                                },
+                            );
+                            sheet_text(ui, &row.number.to_string(), SHEET_FID_WIDTH);
+                            sheet_text(ui, &row.patch(), SHEET_PATCH_WIDTH);
+                            for (level, width) in row.levels.iter().zip(&widths) {
+                                sheet_level(ui, *level, *width);
                             }
                             ui.end_row();
                         }
                     });
             });
-        if let Some(action) = action {
-            self.token(&action);
-        }
     }
 
     fn playback(&mut self, ui: &mut Ui) {
@@ -653,6 +651,57 @@ impl Desktop {
 
 fn pool_matches(kind: &str, filter: Option<&str>) -> bool {
     filter.is_none_or(|wanted| kind == wanted)
+}
+
+/// Width one parameter column needs: its header at the cell font plus a little
+/// air, and never narrower than a comfortable level.
+fn sheet_param_width(ui: &Ui, label: &str) -> f32 {
+    let text = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(label.to_owned(), FontId::monospace(12.0), SHEET_HEADER)
+            .size()
+            .x
+    });
+    (text + 12.0).max(SHEET_LEVEL_WIDTH)
+}
+
+/// Draw one header cell, right-aligned over its values or left-aligned.
+fn sheet_header(ui: &mut Ui, text: &str, width: f32, right_aligned: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
+    paint_cell(ui, rect, text, right_aligned, SHEET_HEADER);
+}
+
+/// Draw one fixed-width left-aligned text cell.
+fn sheet_text(ui: &mut Ui, text: &str, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
+    paint_cell(ui, rect, text, false, SHEET_IDENTIFIER);
+}
+
+fn paint_cell(ui: &Ui, rect: Rect, text: &str, right_aligned: bool, colour: Color32) {
+    let (position, anchor) = if right_aligned {
+        (rect.right_center(), Align2::RIGHT_CENTER)
+    } else {
+        (rect.left_center(), Align2::LEFT_CENTER)
+    };
+    ui.painter()
+        .text(position, anchor, text, FontId::monospace(12.0), colour);
+}
+
+/// One parameter value, right-aligned under its header. A mode without the
+/// attribute leaves the cell empty rather than claiming a zero it does not have.
+fn sheet_level(ui: &mut Ui, level: Option<u8>, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
+    let Some(level) = level else {
+        return;
+    };
+    let colour = if level == 0 { SHEET_MUTED } else { SHEET_VALUE };
+    ui.painter().text(
+        rect.right_center(),
+        Align2::RIGHT_CENTER,
+        level.to_string(),
+        FontId::monospace(12.0),
+        colour,
+    );
 }
 
 /// A 5% keyboard nudge while a fader has focus.

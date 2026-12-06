@@ -25,8 +25,9 @@ The 17 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent.
 
-Each placed window draws its pane from `App::snapshot()`: the fixture sheet and
-patch table from `listings.sheet` and `listings.types`, the sequence sheet from
+Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
+`listings.sheet_table`, the patch table from `listings.sheet` and
+`listings.types`, the sequence sheet from
 `listings.playback`,
 the five pool views from `listings.pools`, the timecode viewer from
 `listings.timecode`, Status from `listings.status`, the DMX sheet from
@@ -100,7 +101,7 @@ a convention.
 pub struct Snapshot {
     pub revision: u64,
     pub show_name: String,
-    pub listings: Listings,   // sheet, playback, pools, timecode and status rows
+    pub listings: Listings,   // sheet table and rows, playback, pools, timecode, status
     pub frame: OutputFrame,
     pub desk: DeskView,
     pub playing: Vec<PlaybackView>,

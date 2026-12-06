@@ -5,9 +5,10 @@
 //! the three colour systems a profile can have: additive RGB (optionally with
 //! a white emitter), subtractive CMY and a colour wheel. Commands speak sRGB —
 //! names, hex, RGB bytes, CMY percentages, HSB or a blackbody temperature — and
-//! [`assignments`] turns one intent into the levels of one mode. The sheet
-//! swatch and the `Color` listing read the same system back with [`swatch`] and
-//! [`describe`], so a CMY fixture is never displayed as black again.
+//! [`assignments`] turns one intent into the levels of one mode. The `Color`
+//! listing reads the same system back with [`swatch`] and [`describe`], so a CMY
+//! fixture is never reported as black; the Fixture Sheet shows those rendered
+//! levels as parameter columns.
 //!
 //! Nothing here is persisted. The written values are ordinary programmer
 //! levels, which cues, palettes, undo and the journal already understand.
@@ -21,8 +22,8 @@ pub const MAX_KELVIN: u16 = 40000;
 
 /// An sRGB colour with components in `0..=1`.
 ///
-/// This is the space DMX RGB levels already mean on a desk and the space the
-/// GUI swatch displays. There is no colour management: the components are
+/// This is the space DMX RGB levels already mean on a desk and the space
+/// `Color` reports its hex in. There is no colour management: the components are
 /// sRGB-encoded values, compared and mixed as such.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb {

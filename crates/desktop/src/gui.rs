@@ -90,12 +90,6 @@ struct Desktop {
     /// Fader positions as the operator left them, 0..=100.
     faders: [f64; 9],
     grand: f64,
-    /// Level the Fixture Sheet's `At` button applies to the selection.
-    at_level: f64,
-    /// Attribute and value the sheet's `Def` button stores when both are set;
-    /// an empty pair makes `Def` list the effective home instead.
-    default_attribute: String,
-    default_value: String,
     /// Position the timecode `Locate` and `Add` buttons send.
     timecode_at: String,
     /// Event text for the timecode `Add` button, e.g. `Sequence 1 Cue 1`.
@@ -125,9 +119,6 @@ impl Desktop {
             pending_fader: None,
             faders: [100.0; 9],
             grand: 100.0,
-            at_level: 100.0,
-            default_attribute: String::new(),
-            default_value: String::new(),
             timecode_at: "00:00:00:00".into(),
             timecode_event: String::new(),
             focus_command: false,
