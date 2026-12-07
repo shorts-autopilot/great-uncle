@@ -424,8 +424,9 @@ fixture's own system: additive RGB (with white extraction on RGBW), subtractive
 CMY, or the nearest named set on a colour wheel. `Fixture 1 Color …` and
 `Group 1 Color …` are the same command through a target, and bare `Color` lists
 each selected fixture's system, components and hex. The desktop Fixture Sheet
-shows those same levels as parameter columns, so a CMY fixture is no longer
-reported as black. No show or desk field is added; the written values are ordinary
+shows those same colour attributes as parameter columns — percent levels for
+additive or CMY components, set names for a wheel — so a CMY fixture is no
+longer reported as black. No show or desk field is added; the written values are ordinary
 programmer levels that cues, palettes, undo and the journal already understand.
 
 The model is one sRGB space with a fixed named table. It is not a gel library

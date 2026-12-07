@@ -33,7 +33,7 @@ use crate::journal::ReplayFrom;
 use crate::levels::Levels;
 use crate::listing::{
     FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RowRun,
-    SheetCell, SheetRow, SheetTable, TimecodeRow, TimecodeRowKind,
+    SheetCell, SheetRow, SheetTable, SheetValue, TimecodeRow, TimecodeRowKind,
 };
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
@@ -2768,16 +2768,19 @@ impl Engine {
                 for channel in &mode.channels {
                     let key = channel.attribute.to_ascii_lowercase();
                     let level = stage.level(fixture, &channel.attribute);
-                    let percent = (level * 100.0).round().clamp(0.0, 100.0) as u8;
                     if !seen.insert(key) {
                         continue;
                     }
+                    let unit = fixture_type
+                        .attribute(&channel.attribute)
+                        .map(|attribute| attribute.unit.as_str())
+                        .unwrap_or("");
                     row.cells.push(SheetCell {
                         source: stage.source(fixture, &channel.attribute),
                         key: channel.attribute.clone(),
                         pool: palette::pool_for(fixture_type, &channel.attribute),
                         attribute: fixture_type.pretty_attribute(&channel.attribute),
-                        level: percent,
+                        value: SheetValue::from_level(level, channel, unit),
                     });
                 }
                 row
@@ -12816,14 +12819,14 @@ mod tests {
             .iter()
             .find(|cell| cell.attribute == "Dimmer")
             .unwrap();
-        assert_eq!(dimmer.level, 50);
+        assert_eq!(dimmer.value.text, "50%");
         assert_eq!(dimmer.source.label(), "P");
         let red = row
             .cells
             .iter()
             .find(|cell| cell.attribute == "Red")
             .unwrap();
-        assert_eq!(red.level, 100);
+        assert_eq!(red.value.text, "100%");
 
         let printed = engine.execute("Sheet").unwrap().lines;
         assert!(
@@ -12882,17 +12885,23 @@ mod tests {
             ["Dimmer", "Pan", "Red", "Green", "Blue", "Gobo"],
             "intensity, position, colour, gobo"
         );
+        fn texts(row: &crate::listing::SheetTableRow) -> Vec<Option<&str>> {
+            row.values
+                .iter()
+                .map(|value| value.as_ref().map(|value| value.text.as_str()))
+                .collect()
+        }
         assert_eq!(
-            table.rows[0].levels,
-            [Some(80), None, Some(60), Some(0), Some(0), None]
+            texts(&table.rows[0]),
+            [Some("80%"), None, Some("60%"), Some("0%"), Some("0%"), None]
         );
         assert_eq!(
-            table.rows[1].levels,
-            [None, Some(30), None, None, None, Some(0)]
+            texts(&table.rows[1]),
+            [None, Some("30%"), None, None, None, Some("Gobo 1")]
         );
         assert_eq!(table.rows[0].patch(), "1.001");
         assert!(table.rows[2].error.is_some());
-        assert!(table.rows[2].levels.iter().all(Option::is_none));
+        assert!(table.rows[2].values.iter().all(Option::is_none));
     }
 
     #[test]

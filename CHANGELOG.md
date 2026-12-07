@@ -113,10 +113,20 @@ All notable changes to OpenLight are recorded here. The format follows
 
 - The Fixture Sheet is one table and nothing else: Name, FID and Patch, then a
   column for every parameter the patched fixtures use (dimmer, pan/tilt, colour,
-  gobo, beam and the rest), with each fixture's current rendered level in its
-  row. Columns follow the desk's palette-pool order, a mode without an attribute
+  gobo, beam and the rest), with each fixture's current value in its row.
+  Columns follow the desk's palette-pool order, a mode without an attribute
   leaves its cell empty, and the old selection/At/Default controls, colour
-  swatch and Type/Mode/Output columns are gone.
+  swatch and Type/Mode/Output columns are gone. Each cell reads in the
+  attribute's own terms — pan and tilt in degrees with 0° at the middle,
+  intensities in percent, a wheel by the name of its set — rather than as a
+  normalised level. The header row and the Name, FID and Patch columns stay
+  frozen while the table scrolls in both directions.
+- The built-in Generic Moving Spot is now a 12-channel RGB profile — pan, tilt,
+  dimmer, red, green, blue, gobo, zoom, focus and prism — and new patches
+  default to it. The profile keeps the old 10-channel colour-wheel mode, so a
+  show patched before the change still loads. An untouched copy of the old
+  built-in in the user library is upgraded on the next start; an edited copy is
+  kept.
 - The desktop window opens on the bare canvas. The top bar, left control rail,
   command line and every window body are removed while the surrounding UI is
   rebuilt one piece at a time; the screen, its 12 × 8 grid drawn as dotted cell

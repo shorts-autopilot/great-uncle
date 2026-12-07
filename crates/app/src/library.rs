@@ -114,15 +114,31 @@ const BUILT_IN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The 10-channel colour-wheel spot seeded before the RGB profile. A library
+/// file identical to this is the old built-in, not an operator edit, so it can
+/// be upgraded in place without discarding a profile someone changed.
+const LEGACY_MOVING_SPOT: &str = include_str!("../fixtures/legacy/generic-moving-spot-10ch.olft");
+
+fn is_untouched_legacy_spot(name: &str, existing: &str) -> bool {
+    name == "generic-moving-spot.olft"
+        && existing.replace("\r\n", "\n") == LEGACY_MOVING_SPOT.replace("\r\n", "\n")
+}
+
 /// Write any built-in profile that is missing from `directory` and return the
 /// files written. A file already there is left alone, so an edit or an import
-/// under the same name wins.
+/// under the same name wins. The one exception is an untouched copy of the
+/// pre-RGB moving spot: it is upgraded so an existing library sees the profile.
 pub fn seed(directory: &Path) -> Result<Vec<PathBuf>, String> {
     let mut written = Vec::new();
     for (name, contents) in BUILT_IN {
         let path = directory.join(name);
         if path.exists() {
-            continue;
+            let untouched_legacy = fs::read_to_string(&path)
+                .map(|existing| is_untouched_legacy_spot(name, &existing))
+                .unwrap_or(false);
+            if !untouched_legacy {
+                continue;
+            }
         }
         fs::create_dir_all(directory)
             .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
@@ -219,6 +235,32 @@ mod tests {
     }
 
     #[test]
+    fn seeding_upgrades_an_untouched_old_spot_and_keeps_an_edit() {
+        let dir = temp_dir("seed-legacy-spot");
+        let spot = dir.join("generic-moving-spot.olft");
+        fs::write(&spot, LEGACY_MOVING_SPOT).unwrap();
+
+        let written = seed(&dir).unwrap();
+        assert!(written.contains(&spot), "the old built-in is upgraded");
+        let upgraded = engine::FixtureTypeFile::from_file(&spot).expect("the upgraded spot parses");
+        assert!(upgraded
+            .attributes
+            .iter()
+            .any(|item| item.name == "ColorAdd_R"));
+        assert_eq!(upgraded.modes[0].name, "12ch");
+        assert_eq!(upgraded.modes[1].name, "10ch");
+
+        assert!(
+            !seed(&dir).unwrap().contains(&spot),
+            "the upgraded profile is left alone on the next start"
+        );
+        fs::write(&spot, "mine").unwrap();
+        assert!(!seed(&dir).unwrap().contains(&spot));
+        assert_eq!(fs::read_to_string(&spot).unwrap(), "mine");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn every_built_in_profile_is_a_valid_fixture_type() {
         let dir = temp_dir("seed-valid");
         seed(&dir).unwrap();
@@ -227,6 +269,22 @@ mod tests {
             engine::FixtureTypeFile::from_file(&path)
                 .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         }
+        let spot = engine::FixtureTypeFile::from_file(&dir.join("generic-moving-spot.olft"))
+            .expect("the seeded moving spot parses");
+        for attribute in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
+            assert!(
+                spot.attributes.iter().any(|item| item.name == attribute),
+                "the moving spot seeds {attribute}"
+            );
+        }
+        assert_eq!(spot.modes[0].name, "12ch");
+        assert_eq!(spot.modes[0].footprint(), 12);
+        assert_eq!(spot.modes[1].name, "10ch");
+        assert_eq!(spot.modes[1].footprint(), 10);
+        assert!(
+            spot.attributes.iter().any(|item| item.name == "ColorWheel"),
+            "the legacy mode keeps its colour wheel"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

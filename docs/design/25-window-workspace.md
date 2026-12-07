@@ -222,6 +222,10 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Running Playbacks | `playing`, with target, cue, progress and state |
 | Status | `listings.status`, the same lines the `Status` command prints |
 
+The Fixture Sheet reads each cell in the attribute's own terms — degrees for
+position, percent for intensity, the set name for a wheel — and keeps its
+header row and identifier columns frozen over the scrolling body.
+
 ### The Patch window
 
 The fixture list is the grandMA3 patch table: FID, name, fixture type, mode,
@@ -234,8 +238,9 @@ are click-to-toggle and run `Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
 **Insert New Fixture** covers the screen with the library browser: search,
 Show/Library tabs, manufacturer, fixture, mode and DMX-layout columns, and a
 `Select` button. A fresh installation is seeded with a small built-in Generic
-set (Dimmer, RGB PAR, RGBW PAR, moving wash, moving spot) that is only written
-when the file is missing; **Import
+set (Dimmer, RGB PAR, RGBW PAR, moving wash, moving spot); a missing file is
+written, an existing one is kept unless it is the untouched pre-RGB moving
+spot, which is upgraded in place. **Import
 Fixture Type** opens the system file picker and copies the
 chosen `.gdtf`/`.olft` files into `~/.openlight/fixture-types` before running
 the same `Import Gdtf`/`Import Type` command the terminal accepts. The desktop

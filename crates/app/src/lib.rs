@@ -27,7 +27,7 @@ use engine::{Engine, InputBinding, Runtime, RuntimeConfig, TransportBinding};
 
 pub use engine::listing::{
     FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow, RowRun, SheetCell,
-    SheetColumn, SheetRow, SheetTable, SheetTableRow, TimecodeRow, TimecodeRowKind,
+    SheetColumn, SheetRow, SheetTable, SheetTableRow, SheetValue, TimecodeRow, TimecodeRowKind,
 };
 pub use engine::playback::format_cue_number;
 pub use engine::{CommandError, CommandOutcome, RecoveryReport};

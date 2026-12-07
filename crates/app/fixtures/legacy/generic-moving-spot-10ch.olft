@@ -1,0 +1,101 @@
+{
+  "format": "openlight-fixture-type",
+  "version": 1,
+  "manufacturer": "Generic",
+  "name": "Moving Spot",
+  "description": "A 10-channel moving spot: 16-bit pan and tilt, dimmer, colour wheel, gobo wheel, zoom, focus and prism.",
+  "attributes": [
+    { "name": "Pan", "pretty": "Pan", "feature": "Position", "unit": "Degree" },
+    { "name": "Tilt", "pretty": "Tilt", "feature": "Position", "unit": "Degree" },
+    { "name": "Dimmer", "pretty": "Dimmer", "feature": "Dimmer", "unit": "Percent" },
+    { "name": "ColorWheel", "pretty": "Colour", "feature": "Color", "unit": "Percent" },
+    { "name": "Gobo", "pretty": "Gobo", "feature": "Gobo", "unit": "Percent" },
+    { "name": "Zoom", "pretty": "Zoom", "feature": "Beam", "unit": "Degree" },
+    { "name": "Focus", "pretty": "Focus", "feature": "Beam", "unit": "Percent" },
+    { "name": "Prism", "pretty": "Prism", "feature": "Beam", "unit": "Percent" }
+  ],
+  "modes": [
+    {
+      "name": "10ch",
+      "channels": [
+        {
+          "offset": 1,
+          "fine_offset": 2,
+          "attribute": "Pan",
+          "default_raw": 128,
+          "functions": [
+            { "name": "Pan", "dmx_from": 0, "dmx_to": 255, "physical_from": -270, "physical_to": 270 }
+          ]
+        },
+        {
+          "offset": 3,
+          "fine_offset": 4,
+          "attribute": "Tilt",
+          "default_raw": 128,
+          "functions": [
+            { "name": "Tilt", "dmx_from": 0, "dmx_to": 255, "physical_from": -135, "physical_to": 135 }
+          ]
+        },
+        {
+          "offset": 5,
+          "attribute": "Dimmer",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Dimmer", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 6,
+          "attribute": "ColorWheel",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Open", "dmx_from": 0, "dmx_to": 15, "physical_from": 0, "physical_to": 15 },
+            { "name": "Blue", "dmx_from": 16, "dmx_to": 31, "physical_from": 16, "physical_to": 31 },
+            { "name": "Green", "dmx_from": 32, "dmx_to": 47, "physical_from": 32, "physical_to": 47 },
+            { "name": "Red", "dmx_from": 48, "dmx_to": 63, "physical_from": 48, "physical_to": 63 },
+            { "name": "Amber", "dmx_from": 64, "dmx_to": 79, "physical_from": 64, "physical_to": 79 },
+            { "name": "White", "dmx_from": 80, "dmx_to": 95, "physical_from": 80, "physical_to": 95 }
+          ]
+        },
+        {
+          "offset": 7,
+          "attribute": "Gobo",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Open", "dmx_from": 0, "dmx_to": 15, "physical_from": 0, "physical_to": 15 },
+            { "name": "Gobo 1", "dmx_from": 16, "dmx_to": 47, "physical_from": 16, "physical_to": 47 },
+            { "name": "Gobo 2", "dmx_from": 48, "dmx_to": 79, "physical_from": 48, "physical_to": 79 },
+            { "name": "Gobo 3", "dmx_from": 80, "dmx_to": 111, "physical_from": 80, "physical_to": 111 },
+            { "name": "Gobo 4", "dmx_from": 112, "dmx_to": 143, "physical_from": 112, "physical_to": 143 }
+          ]
+        },
+        {
+          "offset": 8,
+          "attribute": "Zoom",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Zoom", "dmx_from": 0, "dmx_to": 255, "physical_from": 10, "physical_to": 45 }
+          ]
+        },
+        {
+          "offset": 9,
+          "attribute": "Focus",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Focus", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 10,
+          "attribute": "Prism",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Open", "dmx_from": 0, "dmx_to": 15, "physical_from": 0, "physical_to": 15 },
+            { "name": "Prism", "dmx_from": 16, "dmx_to": 255, "physical_from": 16, "physical_to": 255 }
+          ]
+        }
+      ]
+    }
+  ],
+  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0, "ColorWheel": 0.0, "Gobo": 0.0 }
+}

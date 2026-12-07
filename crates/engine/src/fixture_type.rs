@@ -199,49 +199,124 @@ impl Channel {
         let Some((physical_min, physical_max)) = self.physical_range() else {
             return 0.0;
         };
-        // The band is named by the coarse byte, so every low byte under that
-        // byte stays inside the same set.
-        let coarse = (raw >> 8) as u8;
-
-        let physical = match self.functions.iter().find(|function| {
-            let low = function.dmx_from.min(function.dmx_to);
-            let high = function.dmx_from.max(function.dmx_to);
-            coarse >= low && coarse <= high
-        }) {
-            Some(function) => {
-                let low = f64::from(function.dmx_from.min(function.dmx_to)) * 257.0;
-                let high = f64::from(function.dmx_from.max(function.dmx_to)) * 257.0;
-                let span = high - low;
-                let fraction = if span == 0.0 {
-                    0.0
-                } else {
-                    (f64::from(raw) - low) / span
-                };
-                function.physical_from
-                    + (function.physical_to - function.physical_from) * fraction.clamp(0.0, 1.0)
-            }
-            None => {
-                let mut best = (f64::INFINITY, physical_min);
-                for function in &self.functions {
-                    for (end, physical) in [
-                        (function.dmx_from, function.physical_from),
-                        (function.dmx_to, function.physical_to),
-                    ] {
-                        let distance = (f64::from(raw) - f64::from(end) * 257.0).abs();
-                        if distance < best.0 {
-                            best = (distance, physical);
-                        }
-                    }
-                }
-                best.1
-            }
+        let Some(physical) = self.physical_at_raw16(raw) else {
+            return 0.0;
         };
-
         if physical_max > physical_min {
             ((physical - physical_min) / (physical_max - physical_min)).clamp(0.0, 1.0)
         } else {
             0.0
         }
+    }
+
+    /// The physical value a 16-bit DMX value maps to, following the function
+    /// whose band contains it and that function's direction. A value in a gap
+    /// snaps to the nearest band end. `None` when the channel has no functions,
+    /// so it has no physical scale.
+    pub fn physical_at_raw16(&self, raw: u16) -> Option<f64> {
+        let (physical_min, _) = self.physical_range()?;
+        // The band is named by the coarse byte, so every low byte under that
+        // byte stays inside the same set.
+        let coarse = (raw >> 8) as u8;
+
+        Some(
+            match self.functions.iter().find(|function| {
+                let low = function.dmx_from.min(function.dmx_to);
+                let high = function.dmx_from.max(function.dmx_to);
+                coarse >= low && coarse <= high
+            }) {
+                Some(function) => {
+                    let low = f64::from(function.dmx_from.min(function.dmx_to)) * 257.0;
+                    let high = f64::from(function.dmx_from.max(function.dmx_to)) * 257.0;
+                    let span = high - low;
+                    let fraction = if span == 0.0 {
+                        0.0
+                    } else {
+                        (f64::from(raw) - low) / span
+                    };
+                    function.physical_from
+                        + (function.physical_to - function.physical_from) * fraction.clamp(0.0, 1.0)
+                }
+                None => {
+                    let mut best = (f64::INFINITY, physical_min);
+                    for function in &self.functions {
+                        for (end, physical) in [
+                            (function.dmx_from, function.physical_from),
+                            (function.dmx_to, function.physical_to),
+                        ] {
+                            let distance = (f64::from(raw) - f64::from(end) * 257.0).abs();
+                            if distance < best.0 {
+                                best = (distance, physical);
+                            }
+                        }
+                    }
+                    best.1
+                }
+            },
+        )
+    }
+
+    /// The physical value a rendered level maps to, following the function the
+    /// level selects and that function's direction. The value is not rounded
+    /// through a DMX byte, so the middle of a -270..270 pan reads 0°, and a
+    /// descending 45°..10° zoom reads 45° at its low end. `None` when the
+    /// channel has no functions.
+    pub fn physical_at_level(&self, level: f64) -> Option<f64> {
+        let (function, fraction) = self.function_at_level(level)?;
+        Some(function.physical_from + (function.physical_to - function.physical_from) * fraction)
+    }
+
+    /// The function a level selects and how far through it, from 0 at
+    /// `physical_from` to 1 at `physical_to`. A value exactly on a band
+    /// boundary belongs to the band that starts there; a gap snaps to the
+    /// nearest physical end. `None` when the channel has no functions.
+    fn function_at_level(&self, level: f64) -> Option<(&ChannelFunction, f64)> {
+        let (physical_min, physical_max) = self.physical_range()?;
+        let level = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let target = if physical_max > physical_min {
+            physical_min + level * (physical_max - physical_min)
+        } else {
+            physical_min
+        };
+
+        // A value exactly on the boundary between two bands belongs to the band
+        // that starts there, so a 0..50 / 50..100 split maps 50% into the upper
+        // one instead of pinning it to the top of the lower one.
+        for function in &self.functions {
+            let low = function.physical_from.min(function.physical_to);
+            let high = function.physical_from.max(function.physical_to);
+            if high > low && (low - target).abs() < 1e-9 {
+                return Some((function, 0.0));
+            }
+        }
+        for function in &self.functions {
+            let low = function.physical_from.min(function.physical_to);
+            let high = function.physical_from.max(function.physical_to);
+            if target >= low && target <= high {
+                let fraction = if high > low {
+                    (target - low) / (high - low)
+                } else {
+                    0.0
+                };
+                return Some((function, fraction.clamp(0.0, 1.0)));
+            }
+        }
+
+        // The value falls into a gap between functions: snap to the nearest end.
+        let mut best: (f64, Option<(&ChannelFunction, f64)>) = (f64::INFINITY, None);
+        for function in &self.functions {
+            for (end, fraction) in [(function.physical_from, 0.0), (function.physical_to, 1.0)] {
+                let distance = (end - target).abs();
+                if distance < best.0 {
+                    best = (distance, Some((function, fraction)));
+                }
+            }
+        }
+        best.1
     }
 
     /// Convert a normalised level into this channel's 16-bit DMX value.
@@ -265,71 +340,38 @@ impl Channel {
                 (level * 255.0).round() as u16 * 257
             };
         }
-        let Some((physical_min, physical_max)) = self.physical_range() else {
+        let Some((function, fraction)) = self.function_at_level(level) else {
             return 0;
         };
-        let target = if physical_max > physical_min {
-            physical_min + level * (physical_max - physical_min)
-        } else {
-            physical_min
-        };
-
-        // A value exactly on the boundary between two bands belongs to the band
-        // that starts there, so a 0..50 / 50..100 split maps 50% into the upper
-        // one instead of pinning it to the top of the lower one.
-        let chosen = self
-            .functions
-            .iter()
-            .find(|function| {
-                let low = function.physical_from.min(function.physical_to);
-                let high = function.physical_from.max(function.physical_to);
-                high > low && (low - target).abs() < 1e-9
-            })
-            .or_else(|| {
-                self.functions.iter().find(|function| {
-                    let low = function.physical_from.min(function.physical_to);
-                    let high = function.physical_from.max(function.physical_to);
-                    target >= low && target <= high
-                })
-            });
-        if let Some(function) = chosen {
-            let low = function.physical_from.min(function.physical_to);
-            let high = function.physical_from.max(function.physical_to);
-            let fraction = if high > low {
-                (target - low) / (high - low)
-            } else {
-                0.0
-            };
-            return if sixteen_bit {
-                interpolate16(function.dmx_from, function.dmx_to, fraction)
-            } else {
-                u16::from(interpolate(function.dmx_from, function.dmx_to, fraction)) * 257
-            };
-        }
-
-        // The value falls into a gap between functions: snap to the nearest end.
-        let mut best = (f64::INFINITY, self.functions[0].dmx_from);
-        for function in &self.functions {
-            for (physical, raw) in [
-                (function.physical_from, function.dmx_from),
-                (function.physical_to, function.dmx_to),
-            ] {
-                let distance = (physical - target).abs();
-                if distance < best.0 {
-                    best = (distance, raw);
-                }
-            }
-        }
         if sixteen_bit {
-            interpolate16(best.1, best.1, 0.0)
+            interpolate16(function.dmx_from, function.dmx_to, fraction)
         } else {
-            u16::from(best.1) * 257
+            u16::from(interpolate(function.dmx_from, function.dmx_to, fraction)) * 257
         }
     }
 
     /// The raw coarse byte for this channel.
     pub fn raw_from_level(&self, level: f64) -> u8 {
         (self.raw16_from_level(level) >> 8) as u8
+    }
+
+    /// The named set a rendered level falls in, for a channel that is a list
+    /// of discrete sets rather than one continuous band.
+    ///
+    /// A dimmer or a pan has a single function, so there is no set to name; a
+    /// continuous band split across functions is treated the same way. Only a
+    /// channel of two or more named functions reads as a set.
+    pub fn discrete_set_at(&self, level: f64) -> Option<&ChannelFunction> {
+        if self.functions.len() < 2 || self.functions.iter().any(|f| f.name.trim().is_empty()) {
+            return None;
+        }
+        // Match the coarse byte the renderer actually sends, so the sheet and
+        // the stage agree even when the value sits at a band boundary.
+        let coarse = (self.raw16_from_level(level) >> 8) as u8;
+        self.functions.iter().find(|function| {
+            coarse >= function.dmx_from.min(function.dmx_to)
+                && coarse <= function.dmx_from.max(function.dmx_to)
+        })
     }
 
     /// Every set in DMX order, with its 1-based index.

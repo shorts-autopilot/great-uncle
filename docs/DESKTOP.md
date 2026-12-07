@@ -39,6 +39,12 @@ step, because a level has to track the gesture. The Command Line and Command
 Line History panes share the prompt. The snapshot is rebuilt when the revision
 changes and at least every 250 ms, and drawing never holds the engine lock.
 
+The Fixture Sheet is read-only and reads each parameter in the attribute's own
+terms: pan and tilt in degrees with 0° in the middle, intensities in percent,
+and a wheel as the name of the set it is in. Its header row and its Name, FID
+and Patch columns are painted over the scrolling body, so both stay in view
+while the rig is panned in either direction.
+
 The Patch window follows the desk's own flow. Its table shows FID, name, type,
 mode and address with the four invert boxes; right-click an address to edit it,
 and click a box to run the matching `Fixture n Invert ...` line. **Insert New
@@ -52,8 +58,12 @@ form with type, mode, footprint, name, quantity, FID, IDType, CID and patch plus
 the desk keypad; **Please** patches the fixtures, so they appear in the table.
 On a fresh installation the desktop writes a small built-in set of generic
 profiles into the library — Dimmer, RGB PAR, RGBW PAR, moving wash and moving
-spot — so there is always something to patch. A file already in the folder is
-left alone, so an edited or imported profile under the same name wins.
+spot — so there is always something to patch. The moving spot is a 12-channel
+RGB unit by default and keeps the old 10-channel colour-wheel mode, so shows
+patched before the change still load. An untouched copy of the old built-in is
+upgraded on the next start, while an edited or imported profile under the same
+name wins. A show that already embeds the old type keeps working; new fixtures
+patched from the upgraded library use RGB.
 
 ```bash
 cargo run -p openlight-desktop --features gui

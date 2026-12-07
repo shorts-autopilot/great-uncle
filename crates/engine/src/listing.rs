@@ -9,9 +9,100 @@
 //! A listing is a *snapshot of values*, never a handle into the engine. Every
 //! field is owned so the UI can drop the engine lock before drawing.
 
+use crate::fixture_type::Channel;
 use crate::palette::pool_rank;
 use crate::render::ValueSource;
 use crate::show::Invert;
+
+/// One parameter value on the Fixture Sheet, in the attribute's own terms.
+///
+/// `text` is what the desk reads: a position in degrees (`-45°`), an intensity
+/// in percent (`50%`), or the named set a discrete channel is in (`Blue`,
+/// `Gobo 2`). The CLI and the GUI print the same string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetValue {
+    /// The value in the attribute's own unit, e.g. `-45°`, `50%` or `Blue`.
+    pub text: String,
+}
+
+impl SheetValue {
+    /// Read one rendered level through a channel, using the unit its attribute
+    /// declares.
+    ///
+    /// A channel with several named sets reads as the set it is in, because
+    /// that is what an operator would set. Otherwise the level is read through
+    /// the channel's functions, so the middle of a -270..270 pan reads `0°`
+    /// rather than `50%` and a descending range follows its DMX direction. A
+    /// channel with no functions has no physical scale, so the normalised level
+    /// stays a percentage.
+    pub fn from_level(level: f64, channel: &Channel, unit: &str) -> Self {
+        let level = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let percent = (level * 100.0).round().clamp(0.0, 100.0) as u8;
+        if let Some(set) = channel.discrete_set_at(level) {
+            return Self {
+                text: set.name.clone(),
+            };
+        }
+        let Some(physical) = channel.physical_at_level(level) else {
+            return Self {
+                text: format!("{percent}%"),
+            };
+        };
+        Self {
+            text: measurement(physical, unit),
+        }
+    }
+}
+
+/// A physical value with its unit symbol: `-45°`, `35°`, `50%`, `3200K`.
+fn measurement(value: f64, unit: &str) -> String {
+    let value = if value.abs() < 0.05 { 0.0 } else { value };
+    let number = if (value - value.round()).abs() < 0.05 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    };
+    format!("{number}{}", unit_suffix(unit))
+}
+
+/// How a profile's unit reads after a value. A unit the desk does not know
+/// keeps its own spelling, with a space so a word stays legible.
+fn unit_suffix(unit: &str) -> String {
+    let trimmed = unit.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let symbol = match trimmed.to_ascii_lowercase().as_str() {
+        "degree" | "degrees" | "deg" | "°" => "°",
+        "percent" | "percentage" | "%" => "%",
+        "kelvin" | "k" => "K",
+        "millimeter" | "millimetre" | "mm" => "mm",
+        "meter" | "metre" | "m" => "m",
+        "second" | "seconds" | "s" => "s",
+        "hertz" | "hz" => "Hz",
+        "decibel" | "db" => "dB",
+        "pixel" | "pixels" | "px" => "px",
+        "radian" | "radians" | "rad" => "rad",
+        "revolution" | "revolutions" | "rev" => "rev",
+        "candela" | "cd" => "cd",
+        "lumen" | "lm" => "lm",
+        "lux" | "lx" => "lx",
+        "volt" | "v" => "V",
+        "ampere" | "amp" | "a" => "A",
+        "watt" | "w" => "W",
+        "ohm" | "Ω" => "Ω",
+        "newton" | "n" => "N",
+        "kilogram" | "kg" => "kg",
+        "gram" | "g" => "g",
+        "none" | "no unit" => "",
+        _ => return format!(" {trimmed}"),
+    };
+    symbol.to_string()
+}
 
 /// One attribute cell on the sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,14 +116,19 @@ pub struct SheetCell {
     pub pool: String,
     /// Pretty attribute name, e.g. `Dimmer` or `Red`.
     pub attribute: String,
-    /// 0..=100, the rendered level.
-    pub level: u8,
+    /// The value in the attribute's own unit.
+    pub value: SheetValue,
 }
 
 impl SheetCell {
     /// The one cell formatter `Sheet` prints with.
     pub fn label(&self) -> String {
-        format!("{} {} {}%", self.source.label(), self.attribute, self.level)
+        format!(
+            "{} {} {}",
+            self.source.label(),
+            self.attribute,
+            self.value.text
+        )
     }
 }
 
@@ -101,9 +197,9 @@ pub struct SheetTableRow {
     pub name: String,
     pub universe: u16,
     pub address: u16,
-    /// One level per column, 0..=100. `None` means this fixture's mode does
-    /// not have that attribute.
-    pub levels: Vec<Option<u8>>,
+    /// One value per column. `None` means this fixture's mode does not have
+    /// that attribute.
+    pub values: Vec<Option<SheetValue>>,
     /// Why the fixture's mode could not be read, if it could not: the row has
     /// no parameters then, and says so rather than looking empty.
     pub error: Option<String>,
@@ -153,13 +249,13 @@ impl SheetTable {
                 universe: row.universe,
                 address: row.address,
                 error: row.error.clone(),
-                levels: columns
+                values: columns
                     .iter()
                     .map(|column| {
                         row.cells
                             .iter()
                             .find(|cell| column.matches(cell))
-                            .map(|cell| cell.level)
+                            .map(|cell| cell.value.clone())
                     })
                     .collect(),
             })
@@ -284,6 +380,7 @@ pub struct Listings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture_type::ChannelFunction;
 
     fn cell(pool: &str, key: &str, label: &str, level: u8) -> SheetCell {
         SheetCell {
@@ -291,8 +388,94 @@ mod tests {
             key: key.into(),
             pool: pool.into(),
             attribute: label.into(),
-            level,
+            value: SheetValue {
+                text: format!("{level}%"),
+            },
         }
+    }
+
+    fn function(name: &str, dmx_from: u8, dmx_to: u8, from: f64, to: f64) -> ChannelFunction {
+        ChannelFunction {
+            name: name.into(),
+            dmx_from,
+            dmx_to,
+            physical_from: from,
+            physical_to: to,
+        }
+    }
+
+    fn channel(attribute: &str, functions: Vec<ChannelFunction>) -> Channel {
+        Channel {
+            offset: 1,
+            fine_offset: None,
+            attribute: attribute.into(),
+            default_raw: 0,
+            functions,
+        }
+    }
+
+    #[test]
+    fn a_sheet_value_reads_the_attribute_not_the_normalised_level() {
+        let pan = channel("Pan", vec![function("Pan", 0, 255, -270.0, 270.0)]);
+        assert_eq!(SheetValue::from_level(0.0, &pan, "Degree").text, "-270°");
+        assert_eq!(SheetValue::from_level(0.5, &pan, "Degree").text, "0°");
+        assert_eq!(SheetValue::from_level(1.0, &pan, "Degree").text, "270°");
+        assert_eq!(
+            SheetValue::from_level(2.0, &pan, "Degree").text,
+            "270°",
+            "a level outside the range clamps"
+        );
+        assert_eq!(SheetValue::from_level(0.25, &pan, "Degree").text, "-135°");
+        let mut fine_pan = pan.clone();
+        fine_pan.fine_offset = Some(2);
+        assert_eq!(
+            SheetValue::from_level(0.5, &fine_pan, "Degree").text,
+            "0°",
+            "16-bit pan keeps its middle"
+        );
+
+        let descending = channel("Zoom", vec![function("Zoom", 0, 255, 45.0, 10.0)]);
+        assert_eq!(
+            SheetValue::from_level(0.0, &descending, "Degree").text,
+            "45°",
+            "a descending range follows its DMX direction"
+        );
+        assert_eq!(
+            SheetValue::from_level(1.0, &descending, "Degree").text,
+            "10°"
+        );
+
+        let dimmer = channel("Dimmer", vec![function("Dimmer", 0, 255, 0.0, 100.0)]);
+        assert_eq!(SheetValue::from_level(0.5, &dimmer, "Percent").text, "50%");
+        assert_eq!(
+            SheetValue::from_level(0.5, &channel("Bare", Vec::new()), "Degree").text,
+            "50%",
+            "a channel without functions has no physical scale"
+        );
+    }
+
+    #[test]
+    fn a_discrete_channel_reads_as_its_named_set() {
+        let wheel = channel(
+            "ColorWheel1",
+            vec![
+                function("Open", 0, 15, 0.0, 15.0),
+                function("Blue", 16, 31, 16.0, 31.0),
+                function("Red", 32, 47, 32.0, 47.0),
+            ],
+        );
+        assert_eq!(SheetValue::from_level(0.0, &wheel, "Percent").text, "Open");
+        let red = wheel
+            .level_for_set(crate::fixture_type::SetSelector::Name("Red"))
+            .unwrap();
+        assert_eq!(SheetValue::from_level(red, &wheel, "Percent").text, "Red");
+
+        let zoom = channel("Zoom", vec![function("Zoom", 0, 255, 10.0, 60.0)]);
+        assert_eq!(
+            SheetValue::from_level(0.0, &zoom, "Degree").text,
+            "10°",
+            "one continuous band is a measurement, not a set name"
+        );
     }
 
     fn row(number: u16, name: &str, cells: Vec<SheetCell>) -> SheetRow {
@@ -339,13 +522,19 @@ mod tests {
             .map(|column| column.label.as_str())
             .collect();
         assert_eq!(labels, ["Dimmer", "Pan", "Red", "Green", "Gobo"]);
+        fn texts(values: &[Option<SheetValue>]) -> Vec<Option<&str>> {
+            values
+                .iter()
+                .map(|value| value.as_ref().map(|value| value.text.as_str()))
+                .collect()
+        }
         assert_eq!(
-            table.rows[0].levels,
-            [Some(100), Some(50), Some(0), None, Some(25)]
+            texts(&table.rows[0].values),
+            [Some("100%"), Some("50%"), Some("0%"), None, Some("25%")]
         );
         assert_eq!(
-            table.rows[1].levels,
-            [Some(80), None, Some(60), Some(0), None]
+            texts(&table.rows[1].values),
+            [Some("80%"), None, Some("60%"), Some("0%"), None]
         );
         assert_eq!(table.rows[1].patch(), "1.002");
     }
@@ -359,6 +548,6 @@ mod tests {
         let table = SheetTable::from_rows(&rows);
         assert_eq!(table.columns.len(), 1);
         assert_eq!(table.columns[0].label, "Red");
-        assert_eq!(table.rows[1].levels, [Some(20)]);
+        assert_eq!(table.rows[1].values[0].as_ref().unwrap().text, "20%");
     }
 }

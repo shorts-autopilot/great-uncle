@@ -153,9 +153,10 @@ attributes, home, effects, timing, MSO/MIB and palettes all keep working; the
 colour model only decides which attributes to write.
 
 `Stage` remains the single source of rendered values. `Color`'s listing computes
-the swatch with `color::swatch(mode, level)` from the same rendered levels
-`Sheet` prints in its cells, so the listing and the sheet cannot disagree. The
-Fixture Sheet shows those levels as parameter columns and draws no swatch of its
+the swatch with `color::swatch(mode, level)` from the same rendered values the
+Fixture Sheet reads, so the listing and the sheet cannot disagree. The Fixture
+Sheet shows each colour attribute as a parameter column — a percent for an
+additive or CMY component, the set name for a wheel — and draws no swatch of its
 own.
 
 `Color`'s listing prints the system, the component values (including `W` when

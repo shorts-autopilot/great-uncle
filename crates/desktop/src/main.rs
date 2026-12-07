@@ -184,8 +184,9 @@ impl Args {
         // console stays explicit so a script sees only what it asked for.
         options.library = openlight_app::library::directory();
         if let Some(directory) = &options.library {
-            // A fresh folder gets the built-in profiles; anything already
-            // there is left alone.
+            // A fresh folder gets the built-in profiles. An existing file is
+            // left alone unless it is the untouched pre-RGB moving spot, which
+            // seed upgrades in place.
             if let Err(error) = openlight_app::library::seed(directory) {
                 eprintln!("warning: fixture library: {error}");
             }

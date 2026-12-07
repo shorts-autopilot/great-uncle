@@ -9,7 +9,7 @@
 
 use eframe::egui;
 use eframe::egui::{
-    Align, Align2, Color32, FontId, Key, Label, Layout, Rect, RichText, ScrollArea, Sense,
+    pos2, Align2, Color32, FontId, Key, Label, Painter, Rect, RichText, ScrollArea, Sense, Stroke,
     TextEdit, TextStyle, Ui, Vec2,
 };
 use openlight_app::{format_cue_number, PlaybackRow, TimecodeRowKind};
@@ -22,21 +22,73 @@ use openlight_desktop::workspace::WindowKind::{
     Worlds,
 };
 
-use super::{Desktop, ACCENT, DANGER, MUTED, OK};
+use super::{Desktop, ACCENT, DANGER, MUTED, OK, PANE_FILL, WINDOW_HEADER};
 
-/// Fixture-sheet column widths, in points. Name, FID and Patch keep a fixed
-/// width so a wide rig stays lined up; a parameter column instead sizes itself
-/// to its header, and is never narrower than `SHEET_LEVEL_WIDTH`.
+/// Fixture-sheet geometry, in points. Name, FID and Patch keep a fixed width
+/// and stay frozen at the left; the header row stays frozen at the top, so a
+/// wide or long rig keeps its titles in view. A parameter column sizes itself
+/// to its header, and is never narrower than `SHEET_PARAM_WIDTH`.
 const SHEET_NAME_WIDTH: f32 = 180.0;
 const SHEET_FID_WIDTH: f32 = 44.0;
 const SHEET_PATCH_WIDTH: f32 = 60.0;
-const SHEET_LEVEL_WIDTH: f32 = 36.0;
+const SHEET_PARAM_WIDTH: f32 = 76.0;
+const SHEET_COLUMN_GAP: f32 = 10.0;
+const SHEET_CELL_PADDING: f32 = 10.0;
+const SHEET_HEADER_HEIGHT: f32 = 20.0;
 const SHEET_ROW_HEIGHT: f32 = 17.0;
+const SHEET_RULE: Color32 = Color32::from_rgb(52, 59, 70);
 const SHEET_NAME: Color32 = Color32::from_gray(222);
 const SHEET_VALUE: Color32 = Color32::from_gray(226);
-const SHEET_MUTED: Color32 = Color32::from_gray(140);
 const SHEET_HEADER: Color32 = Color32::from_gray(198);
 const SHEET_IDENTIFIER: Color32 = Color32::from_gray(190);
+
+/// Where the Fixture Sheet's frozen columns end and each parameter column
+/// starts, relative to the table's left edge. Kept apart from painting so the
+/// frozen geometry can be tested without a window.
+#[derive(Debug, Clone, PartialEq)]
+struct SheetLayout {
+    name_x: f32,
+    fid_x: f32,
+    patch_x: f32,
+    param_x: Vec<f32>,
+    frozen_width: f32,
+    total_width: f32,
+}
+
+impl SheetLayout {
+    fn new(widths: &[f32]) -> Self {
+        let name_x = 0.0;
+        let fid_x = name_x + SHEET_NAME_WIDTH + SHEET_COLUMN_GAP;
+        let patch_x = fid_x + SHEET_FID_WIDTH + SHEET_COLUMN_GAP;
+        let frozen_width = patch_x + SHEET_PATCH_WIDTH + SHEET_COLUMN_GAP;
+        let mut param_x = Vec::with_capacity(widths.len());
+        let mut x = frozen_width;
+        for width in widths {
+            param_x.push(x);
+            x += width + SHEET_COLUMN_GAP;
+        }
+        Self {
+            name_x,
+            fid_x,
+            patch_x,
+            param_x,
+            frozen_width,
+            total_width: (x - SHEET_COLUMN_GAP).max(frozen_width),
+        }
+    }
+}
+
+/// The rows whose cells can be touched by `view`, given the first row's top.
+fn visible_rows(view: Rect, body_top: f32, rows: usize) -> std::ops::Range<usize> {
+    let first = ((view.top() - body_top) / SHEET_ROW_HEIGHT)
+        .floor()
+        .max(0.0) as usize;
+    let last = (((view.bottom() - body_top) / SHEET_ROW_HEIGHT)
+        .ceil()
+        .max(0.0) as usize)
+        .min(rows);
+    first..last
+}
 
 impl Desktop {
     /// Draw the pane for one window kind from the current snapshot.
@@ -64,73 +116,217 @@ impl Desktop {
 
     /// The Fixture Sheet is only a table: every patched fixture as a row and
     /// every attribute the show uses as a column, so the whole rig's current
-    /// output reads at a glance.
+    /// output reads at a glance. Values are read-only and in the attribute's own
+    /// terms — degrees for a position, percent for an intensity, a set name for
+    /// a wheel. The header row and the Name/FID/Patch columns stay put while the
+    /// parameter cells scroll under them.
     fn sheet(&self, ui: &mut Ui) {
         let table = &self.snapshot.listings.sheet_table;
         if table.rows.is_empty() {
             ui.label("No fixtures patched.");
             return;
         }
+
+        // A parameter column fits its header and a value such as `-270°` or a
+        // set name. Sizing to the live value would scan every cell each frame
+        // and make columns jitter while the rig runs.
+        let widths: Vec<f32> = table
+            .columns
+            .iter()
+            .map(|column| {
+                (sheet_text_width(ui, &column.label) + SHEET_CELL_PADDING).max(SHEET_PARAM_WIDTH)
+            })
+            .collect();
+
+        // Column starts relative to the table's left edge. The frozen block
+        // ends where the parameter columns begin, gap included, so no value can
+        // peek out beside a frozen cell.
+        let SheetLayout {
+            name_x,
+            fid_x,
+            patch_x,
+            param_x,
+            frozen_width,
+            total_width,
+        } = SheetLayout::new(&widths);
+        let body_height = SHEET_ROW_HEIGHT * table.rows.len() as f32;
+        let total_height = SHEET_HEADER_HEIGHT + body_height;
+
         ScrollArea::both()
             .id_salt("fixture-sheet")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // A parameter column is as wide as its own header, so a long
-                // attribute name never runs into its neighbour.
-                let widths: Vec<f32> = table
-                    .columns
-                    .iter()
-                    .map(|column| sheet_param_width(ui, &column.label))
-                    .collect();
-                egui::Grid::new("fixture-sheet-grid")
-                    .num_columns(3 + table.columns.len())
-                    .striped(true)
-                    .spacing([10.0, 1.0])
-                    .min_col_width(0.0)
-                    .show(ui, |ui| {
-                        sheet_header(ui, "Name", SHEET_NAME_WIDTH, false);
-                        sheet_header(ui, "FID", SHEET_FID_WIDTH, false);
-                        sheet_header(ui, "Patch", SHEET_PATCH_WIDTH, false);
-                        for (column, width) in table.columns.iter().zip(&widths) {
-                            sheet_header(ui, &column.label, *width, true);
-                        }
-                        ui.end_row();
+                let (content, _) =
+                    ui.allocate_exact_size(Vec2::new(total_width, total_height), Sense::hover());
+                let origin = content.min;
+                let view = ui.clip_rect();
+                let painter = ui.painter().with_clip_rect(view);
+                let stripe = ui.visuals().faint_bg_color;
+                let body_top = origin.y + SHEET_HEADER_HEIGHT;
+                let frozen_right = (view.left() + frozen_width).min(view.right());
 
-                        for row in &table.rows {
-                            // A fixture whose mode cannot be read has no
-                            // parameters; mark its name and explain on hover
-                            // rather than leaving a silently blank row.
-                            let (name_colour, name_hint) = match &row.error {
-                                Some(error) => (DANGER, error.as_str()),
-                                None => (SHEET_NAME, row.name.as_str()),
-                            };
-                            // Left-aligned and clipped to the column, like every
-                            // other cell; a centred name would drift with its
-                            // length.
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(SHEET_NAME_WIDTH, SHEET_ROW_HEIGHT),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(&row.name)
-                                                .monospace()
-                                                .size(12.0)
-                                                .color(name_colour),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(name_hint);
-                                },
-                            );
-                            sheet_text(ui, &row.number.to_string(), SHEET_FID_WIDTH);
-                            sheet_text(ui, &row.patch(), SHEET_PATCH_WIDTH);
-                            for (level, width) in row.levels.iter().zip(&widths) {
-                                sheet_level(ui, *level, *width);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                // Only the rows in view are painted, so a long rig scrolls
+                // without paying for every row each frame.
+                let rows = visible_rows(view, body_top, table.rows.len());
+
+                // Body: stripes and parameter values. These scroll both ways;
+                // the frozen layers below paint over them.
+                for (index, row) in table
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .take(rows.end)
+                    .skip(rows.start)
+                {
+                    let y = body_top + index as f32 * SHEET_ROW_HEIGHT;
+                    if index % 2 == 1 {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(view.right(), y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            stripe,
+                        );
+                    }
+                    for ((value, width), x) in row.values.iter().zip(&widths).zip(&param_x) {
+                        let Some(value) = value else {
+                            continue;
+                        };
+                        let rect = Rect::from_min_size(
+                            pos2(origin.x + x, y),
+                            Vec2::new(*width, SHEET_ROW_HEIGHT),
+                        );
+                        paint_sheet_text(&painter, rect, &value.text, true, SHEET_VALUE);
+                    }
+                }
+
+                // The Name, FID and Patch columns stay at the left edge while
+                // the parameters scroll horizontally under them.
+                let strip = Rect::from_min_max(
+                    pos2(view.left(), view.top() + SHEET_HEADER_HEIGHT),
+                    pos2(frozen_right, view.bottom()),
+                );
+                painter.rect_filled(strip, egui::CornerRadius::ZERO, PANE_FILL);
+                for (index, row) in table
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .take(rows.end)
+                    .skip(rows.start)
+                {
+                    let y = body_top + index as f32 * SHEET_ROW_HEIGHT;
+                    if index % 2 == 1 {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(frozen_right, y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            stripe,
+                        );
+                    }
+                    // A fixture whose mode cannot be read has no parameters;
+                    // mark its name and explain the error on hover. Every name
+                    // shows itself on hover, so a clipped name stays readable.
+                    let name_rect = Rect::from_min_size(
+                        pos2(view.left(), y),
+                        Vec2::new(SHEET_NAME_WIDTH, SHEET_ROW_HEIGHT),
+                    );
+                    let name_hint = row.error.as_deref().unwrap_or(row.name.as_str());
+                    ui.interact(
+                        name_rect,
+                        ui.id().with(("fixture-sheet-name", row.number)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(name_hint);
+                    let name_colour = if row.error.is_some() {
+                        DANGER
+                    } else {
+                        SHEET_NAME
+                    };
+                    paint_sheet_text(&painter, name_rect, &row.name, false, name_colour);
+                    let fid_rect = Rect::from_min_size(
+                        pos2(view.left() + fid_x, y),
+                        Vec2::new(SHEET_FID_WIDTH, SHEET_ROW_HEIGHT),
+                    );
+                    paint_sheet_text(
+                        &painter,
+                        fid_rect,
+                        &row.number.to_string(),
+                        false,
+                        SHEET_IDENTIFIER,
+                    );
+                    let patch_rect = Rect::from_min_size(
+                        pos2(view.left() + patch_x, y),
+                        Vec2::new(SHEET_PATCH_WIDTH, SHEET_ROW_HEIGHT),
+                    );
+                    paint_sheet_text(&painter, patch_rect, &row.patch(), false, SHEET_IDENTIFIER);
+                }
+
+                // The header row stays at the top. Parameter headers scroll
+                // horizontally with their columns; the frozen three are painted
+                // again last so a scrolled header cannot show through them.
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(view.left(), view.top()),
+                        pos2(view.right(), view.top() + SHEET_HEADER_HEIGHT),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    WINDOW_HEADER,
+                );
+                for ((column, width), x) in table.columns.iter().zip(&widths).zip(&param_x) {
+                    let rect = Rect::from_min_size(
+                        pos2(origin.x + x, view.top()),
+                        Vec2::new(*width, SHEET_HEADER_HEIGHT),
+                    );
+                    if rect.right() < view.left() || rect.left() > view.right() {
+                        continue;
+                    }
+                    paint_sheet_text(&painter, rect, &column.label, true, SHEET_HEADER);
+                }
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(view.left(), view.top()),
+                        pos2(frozen_right, view.top() + SHEET_HEADER_HEIGHT),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    WINDOW_HEADER,
+                );
+                let header_rect = |x: f32, width: f32| {
+                    Rect::from_min_size(
+                        pos2(view.left() + x, view.top()),
+                        Vec2::new(width, SHEET_HEADER_HEIGHT),
+                    )
+                };
+                paint_sheet_text(
+                    &painter,
+                    header_rect(name_x, SHEET_NAME_WIDTH),
+                    "Name",
+                    false,
+                    SHEET_HEADER,
+                );
+                paint_sheet_text(
+                    &painter,
+                    header_rect(fid_x, SHEET_FID_WIDTH),
+                    "FID",
+                    false,
+                    SHEET_HEADER,
+                );
+                paint_sheet_text(
+                    &painter,
+                    header_rect(patch_x, SHEET_PATCH_WIDTH),
+                    "Patch",
+                    false,
+                    SHEET_HEADER,
+                );
+                painter.line_segment(
+                    [
+                        pos2(view.left(), view.top() + SHEET_HEADER_HEIGHT),
+                        pos2(view.right(), view.top() + SHEET_HEADER_HEIGHT),
+                    ],
+                    Stroke::new(1.0_f32, SHEET_RULE),
+                );
             });
     }
 
@@ -653,55 +849,39 @@ fn pool_matches(kind: &str, filter: Option<&str>) -> bool {
     filter.is_none_or(|wanted| kind == wanted)
 }
 
-/// Width one parameter column needs: its header at the cell font plus a little
-/// air, and never narrower than a comfortable level.
-fn sheet_param_width(ui: &Ui, label: &str) -> f32 {
-    let text = ui.fonts(|fonts| {
+/// The width of one piece of sheet text at the cell font.
+fn sheet_text_width(ui: &Ui, text: &str) -> f32 {
+    ui.fonts(|fonts| {
         fonts
-            .layout_no_wrap(label.to_owned(), FontId::monospace(12.0), SHEET_HEADER)
+            .layout_no_wrap(text.to_owned(), FontId::monospace(12.0), SHEET_HEADER)
             .size()
             .x
-    });
-    (text + 12.0).max(SHEET_LEVEL_WIDTH)
+    })
 }
 
-/// Draw one header cell, right-aligned over its values or left-aligned.
-fn sheet_header(ui: &mut Ui, text: &str, width: f32, right_aligned: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
-    paint_cell(ui, rect, text, right_aligned, SHEET_HEADER);
-}
-
-/// Draw one fixed-width left-aligned text cell.
-fn sheet_text(ui: &mut Ui, text: &str, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
-    paint_cell(ui, rect, text, false, SHEET_IDENTIFIER);
-}
-
-fn paint_cell(ui: &Ui, rect: Rect, text: &str, right_aligned: bool, colour: Color32) {
+/// Draw one sheet cell, clipped to its column so a long name or value cannot
+/// run into its neighbour. Values and parameter headers are right-aligned;
+/// identifiers and their headers are left-aligned.
+fn paint_sheet_text(
+    painter: &Painter,
+    rect: Rect,
+    text: &str,
+    right_aligned: bool,
+    colour: Color32,
+) {
+    let painter = painter.with_clip_rect(rect);
     let (position, anchor) = if right_aligned {
-        (rect.right_center(), Align2::RIGHT_CENTER)
+        (
+            pos2(rect.right() - 2.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+        )
     } else {
-        (rect.left_center(), Align2::LEFT_CENTER)
+        (
+            pos2(rect.left() + 2.0, rect.center().y),
+            Align2::LEFT_CENTER,
+        )
     };
-    ui.painter()
-        .text(position, anchor, text, FontId::monospace(12.0), colour);
-}
-
-/// One parameter value, right-aligned under its header. A mode without the
-/// attribute leaves the cell empty rather than claiming a zero it does not have.
-fn sheet_level(ui: &mut Ui, level: Option<u8>, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, SHEET_ROW_HEIGHT), Sense::hover());
-    let Some(level) = level else {
-        return;
-    };
-    let colour = if level == 0 { SHEET_MUTED } else { SHEET_VALUE };
-    ui.painter().text(
-        rect.right_center(),
-        Align2::RIGHT_CENTER,
-        level.to_string(),
-        FontId::monospace(12.0),
-        colour,
-    );
+    painter.text(position, anchor, text, FontId::monospace(12.0), colour);
 }
 
 /// A 5% keyboard nudge while a fader has focus.
@@ -732,5 +912,37 @@ fn yes_no(value: bool) -> &'static str {
         "yes"
     } else {
         "no"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frozen_columns_end_where_the_parameters_start() {
+        let layout = SheetLayout::new(&[SHEET_PARAM_WIDTH, 80.0]);
+        assert_eq!(layout.frozen_width, 314.0);
+        assert_eq!(layout.param_x, [314.0, 400.0]);
+        assert_eq!(layout.total_width, 480.0);
+    }
+
+    #[test]
+    fn an_empty_sheet_keeps_the_frozen_columns_wide_enough() {
+        let layout = SheetLayout::new(&[]);
+        assert_eq!(layout.total_width, layout.frozen_width);
+        assert!(layout.param_x.is_empty());
+    }
+
+    #[test]
+    fn visible_rows_follow_the_scroll_offset() {
+        let view = Rect::from_min_size(pos2(0.0, 20.0), Vec2::new(200.0, 100.0));
+        assert_eq!(visible_rows(view, 40.0, 100), 0..5);
+        assert_eq!(
+            visible_rows(view, -60.0, 100),
+            4..11,
+            "a partly visible row at the top is painted"
+        );
+        assert_eq!(visible_rows(view, 40.0, 2), 0..2);
     }
 }
