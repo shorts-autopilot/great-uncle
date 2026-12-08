@@ -70,7 +70,7 @@ a preference: item 3 must land before anything that reads a desk file.
 
 A follow-up review ranked the work outside these eighteen. The hardware and
 display proof it put first remains the release gate: no row is `verified`
-until it has run on real DMX hardware and a real display. The first seven
+until it has run on real DMX hardware and a real display. The first eight
 buildable items from that review are designed and built:
 
 | Item | State |
@@ -81,7 +81,8 @@ buildable items from that review are designed and built:
 | [22 MAtricks, Shuffle and Align](design/22-matricks-shuffle-align.md) | **built** — block/group/wing/width selection cells, deterministic seeded shuffle, mirror transform, `Align` across selection order with linear/sinus/slow/fast curves, fine-channel resolution; no show format change |
 | [23 Windows serial backend](design/23-windows-serial.md) | **built, hardware-gated** — native COM link with 250000 8N2/57600 8N1 and break/MAB, ENTTEC over COM, registry COM discovery in `--probe`, Windows CI tests and a portable install script; no adapter timing measured |
 | [24 File management, backups and templates](design/24-file-management-backups-templates.md) | **built** — automatic ten-deep timestamped backups, `Files`, `Save As`, explicit `Backup`, companion-aware `Copy`/`Rename`/`Delete Show`, and show-only `Save`/`Load Template`; no format change, no active-path rebinding |
-| [25 Window workspace](design/25-window-workspace.md) | **built** — the headless workspace model (12 × 8 grid, placement, non-overlap, drag/resize rules, 17-window catalogue) and the command-only model are tested; the window opens on the bare canvas, the Add Window picker places any catalogue window at the clicked cell, and every kind renders its pane from the snapshot, including a Command Line prompt. Layout is session-only, no format change; visual/drag confirmation remains part of the display release gate |
+| [25 Window workspace](design/25-window-workspace.md) | **built** — the headless workspace model (12 × 8 grid, placement, non-overlap, drag/resize rules, 17-window catalogue, 18 with item 26) and the command-only model are tested; the window opens on the bare canvas, the Add Window picker places any catalogue window at the clicked cell, and every kind renders its pane from the snapshot, including a Command Line prompt. Layout is session-only, no format change; visual/drag confirmation remains part of the display release gate |
+| [26 3D Viewer](design/26-3d-viewer.md) | **built** — fixture positions as show data with `Fixture 1 Position` and `Group 1 Position`, show v16; an ordinary 3D Viewer tile with a session-only camera (wheel dolly, left-drag orbit, right-drag pan) that paints the floor grid, fixture bodies, beams and tinted floor pools from the rendered levels; detail capped for large rigs and a 50 ms rig-only refresh; no rotation, MVR geometry, truss, pixel mapping or saved cameras |
 
 ## Why this order
 
@@ -170,6 +171,8 @@ for every older version. This is the schedule the designs assume.
 | show v12 | timecode `source`, `tracks`, markers | 15 |
 | show v13 | `pages`, executor `page`; page one is implicit | 20 |
 | show v14 | universe input `merge`, `priority`, `loss`, `input_timeout_ms`, `input_trigger` | 21 |
+| show v15 | fixture `invert` | 18 (Patch window) |
+| show v16 | fixture `position` | 26 |
 | desk v1 | programmer, selection, world/filter, masters, run positions | 03 |
 
 The desk file is additive: later items add `#[serde(default)]` fields without a
@@ -212,9 +215,10 @@ Deliberately left out, so no design quietly grows into them:
 - **Art-Net or sACN output.** The project's constraint is serial DMX out.
 - **LTC audio decoding.** Needs an audio capture stack and DSP; item 15 does
   MIDI timecode and OSC instead, and says why.
-- **3D visualisation, wheel/position editors, pixel mapping.** Item 25 adds a
-  user-defined window workspace over the supported snapshot views, but not the
-  deferred viewers, editors or media pools that need new engine data.
+- **Previz, wheel/position editors, pixel mapping.** Item 26 adds a minimal 3D
+  Viewer — fixture positions, camera gestures, beams and floor pools — but not
+  fixture rotation, stage/truss/mesh import, shadow quality, a camera pool or
+  pixel mapping. The wheel and gobo editors stay deferred.
 - **Multi-user or networked show collaboration.** No authentication model
   exists to build on, and the desk is single-operator by design.
 - **Third-party fixture libraries.** GDTF and MVR remain the only sources.

@@ -11,9 +11,9 @@ This ledger records scope and implementation evidence; it does not claim that a 
 | Status | Rows | Meaning |
 |---|---|---|
 | implemented | 66 | Works and is covered by tests. |
-| in-progress | 100 | Part of the feature exists; the rest is deferred. |
+| in-progress | 102 | Part of the feature exists; the rest is deferred. |
 | not-started | 665 | Not built, or not designed yet. |
-| out-of-scope | 392 | Not a feature of this product; reason recorded below. |
+| out-of-scope | 390 | Not a feature of this product; reason recorded below. |
 | verified | 0 | Implemented and proven on hardware. |
 
 Total: **1223 rows** from the Phase 0 crawl of the manual.
@@ -36,7 +36,7 @@ Total: **1223 rows** from the Phase 0 crawl of the manual.
 | 5 | Networking | session | 16 | 16 out-of-scope | Networked sessions and multi-user collaboration are outside the single-operator design. |
 | 1 | DMX In and Out | output | 6 | 1 in-progress, 1 implemented, 4 out-of-scope | Serial output, input and per-universe merge are built; Ethernet DMX and device-configuration import/export remain out of scope. |
 | 5 | Single User and Multi User Systems | users | 5 | 5 out-of-scope | User accounts, ownership and screen configuration are outside the single-operator design. |
-| 1 | Patch and Fixture Setup | patch | 21 | 5 not-started, 4 in-progress, 6 implemented, 6 out-of-scope | Item 11 adds patch tools; item 13 adds MVR; 3D rows are out of scope. |
+| 1 | Patch and Fixture Setup | patch | 21 | 5 not-started, 6 in-progress, 6 implemented, 4 out-of-scope | Item 11 adds patch tools; item 13 adds MVR; item 26 adds 3D positions and a minimal viewer. Live Patch position/rotation editing, viewer tool chrome, stage presets and a camera pool remain deferred. |
 | 2 | Operate Fixtures | programmer | 24 | 20 not-started, 2 in-progress, 2 implemented | Selection/programmer exist; Align and MAtricks cells are built. The sheet is partial; a colour picker and a gel library still need designs. |
 | 4 | Scribbles | ui/assets | 5 | 5 out-of-scope | Bitmap scribble editor is outside the design set; text labels are supported. |
 | 7 | Images | media | 1 | 1 out-of-scope | Image assets are outside a serial-DMX desk. |
@@ -111,7 +111,7 @@ Total: **1223 rows** from the Phase 0 crawl of the manual.
 | Networking | 16 rows | Networked sessions and multi-user collaboration are outside the single-operator design. |
 | DMX In and Out | `CX-DMX-0003`, `CX-DMX-0004`, `CX-DMX-0005`, `CX-DMX-0006` | Ethernet DMX (Art-Net/sACN) is excluded by the serial-DMX constraint. |
 | Single User and Multi User Systems | `CX-USER-0001`, `CX-USER-0002`, `CX-USER-0003`, `CX-USER-0004`, `CX-USER-0005` | User accounts, ownership and screen configuration are outside the single-operator design. |
-| Patch and Fixture Setup | `CX-PATCH-0010`, `CX-PATCH-0011`, `CX-PATCH-0012`, `CX-PATCH-0013`, `CX-PATCH-0014`, `CX-PATCH-0015` | 3D visualisation, stages, cameras and render quality are outside the design set. |
+| Patch and Fixture Setup | `CX-PATCH-0012`, `CX-PATCH-0013`, `CX-PATCH-0014`, `CX-PATCH-0015` | Item 26 adds 3D positions and a minimal 3D Viewer; render quality, the camera pool, multiple stages and fixture classes/layers remain outside the design set. |
 | Scribbles | `CX-SCRIBBLES-0001`, `CX-SCRIBBLES-0002`, `CX-SCRIBBLES-0003`, `CX-SCRIBBLES-0004`, `CX-SCRIBBLES-0005` | Bitmap scribble editor is outside the design set; text labels are supported. |
 | Images | `CX-IMAGES-0001` | Image assets are outside a serial-DMX desk. |
 | Screenshots | `CX-SCREENSHOT-0001` | OS screenshot capture is not a desk feature. |
@@ -155,7 +155,7 @@ Total: **1223 rows** from the Phase 0 crawl of the manual.
 | 2 | Command Syntax and Keywords | 368 | 56 | Parser-recognized keywords are in-progress; the rest need a row-by-row audit. |
 | 1 | Windows, Views, and Menus | 9 | 5 | Windows/views/menus are item 18. |
 | 1 | DMX In and Out | 0 | 1 | Serial output, input and per-universe merge are built; Ethernet DMX and device-configuration import/export remain out of scope. |
-| 1 | Patch and Fixture Setup | 5 | 4 | Item 11 adds patch tools; item 13 adds MVR; 3D rows are out of scope. |
+| 1 | Patch and Fixture Setup | 5 | 6 | Item 11 adds patch tools; item 13 adds MVR; item 26 adds 3D positions and a minimal viewer. Live Patch position/rotation editing, viewer tool chrome, stage presets and a camera pool remain deferred. |
 | 2 | Operate Fixtures | 20 | 2 | Selection/programmer exist; Align and MAtricks cells are built. The sheet is partial; a colour picker and a gel library still need designs. |
 | 4 | Appearances | 4 | 0 | Pool appearance metadata needs a small design. |
 | 4 | Notes | 3 | 0 | Notes on objects and cues need a small design. |

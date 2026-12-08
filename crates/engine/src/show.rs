@@ -18,7 +18,10 @@
 //! an optional musical rate evaluated against the desk tempo. Version 12 turns
 //! each timecode's flat event list into tracks, adds effect actions, markers and
 //! an external source. Version 13 puts executors on pages, so the same number
-//! can address a different cue list on each bank. Older files still
+//! can address a different cue list on each bank. Version 14 adds DMX input
+//! merging and triggers to each universe. Version 15 adds the per-fixture pan
+//! and tilt inverts. Version 16 adds each fixture's virtual stage position, in
+//! metres. Older files still
 //! load: new sections default to empty, a missing fine offset means 8-bit, a
 //! missing page means page one, the v5 upgrade hands the
 //! values it finds in an old file to the desk through a [`LoadReport`], and the
@@ -45,14 +48,18 @@ use crate::timecode::{
 };
 
 pub const SHOW_FORMAT: &str = "openlight-show";
-pub const SHOW_VERSION: u32 = 15;
+pub const SHOW_VERSION: u32 = 16;
 /// Older documents that still load, oldest first.
-pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 /// Fastest rate master accepted, as a factor (400%).
 pub const MAX_RATE_MASTER: f64 = 4.0;
 pub const MAX_UNIVERSE_SIZE: u16 = 512;
 pub const MAX_UNIVERSE_NUMBER: u16 = 63_999;
 pub const MAX_FIXTURES: usize = 4096;
+/// Furthest a fixture may be placed from the stage origin, in metres. The
+/// viewer is not a CAD program; this only keeps a bad file from projecting to
+/// infinity or losing precision.
+pub const MAX_RIG_COORDINATE: f64 = 10_000.0;
 pub const MAX_PALETTES: usize = 100_000;
 pub const MAX_SEQUENCES: usize = 4096;
 pub const MAX_CUES: usize = 65_536;
@@ -288,6 +295,30 @@ impl Invert {
     }
 }
 
+/// A fixture's virtual placement on the stage, in metres.
+///
+/// The axes are the grandMA3 stage axes: +X is stage left, +Y is upstage and
+/// +Z is height above the stage floor. The origin is the centre of the stage
+/// floor, so a new fixture starts at `(0, 0, 0)`. Rotation is deliberately not
+/// part of this item; a fixture's pan and tilt still aim its beam.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RigPosition {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl RigPosition {
+    pub const fn new(x: f64, y: f64, z: f64) -> Self {
+        Self { x, y, z }
+    }
+
+    pub const fn is_default(&self) -> bool {
+        self.x == 0.0 && self.y == 0.0 && self.z == 0.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fixture {
@@ -298,6 +329,10 @@ pub struct Fixture {
     pub mode: String,
     pub universe: u16,
     pub address: u16,
+    /// Virtual stage placement. Missing means the origin, so a v15 document
+    /// opens with every fixture on the stage centre.
+    #[serde(default, skip_serializing_if = "RigPosition::is_default")]
+    pub position: RigPosition,
     /// Base look: attribute → normalised level. Missing attributes fall back to
     /// the profile's channel default, so an edited home only stores overrides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -706,6 +741,21 @@ impl Show {
                         fixture.number
                     ));
                 }
+            }
+            let position = fixture.position;
+            if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+                problems.push(format!(
+                    "fixture {}: position must be finite",
+                    fixture.number
+                ));
+            } else if position.x.abs() > MAX_RIG_COORDINATE
+                || position.y.abs() > MAX_RIG_COORDINATE
+                || position.z.abs() > MAX_RIG_COORDINATE
+            {
+                problems.push(format!(
+                    "fixture {}: position ({}, {}, {}) is outside -{MAX_RIG_COORDINATE}..{MAX_RIG_COORDINATE}",
+                    fixture.number, position.x, position.y, position.z
+                ));
             }
             let Some(&universe_size) = universe_sizes.get(&fixture.universe) else {
                 problems.push(format!(
@@ -1777,8 +1827,76 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.contains("\"format\": \"openlight-show\""));
-        assert!(text.contains("\"version\": 15"));
+        assert!(text.contains("\"version\": 16"));
         assert!(text.contains("OpenLight Demo Wash"), "types are embedded");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_v15_fixture_starts_at_the_stage_origin() {
+        let mut show = demo_show();
+        show.fixtures[0].position = RigPosition::new(1.5, -2.0, 3.0);
+        let path = temp_path("v15-origin");
+        show.save(&path).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        value["version"] = serde_json::json!(15);
+        value["fixtures"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("position");
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+
+        let loaded = Show::load(&path).unwrap();
+        assert_eq!(loaded.version, SHOW_VERSION);
+        assert_eq!(loaded.fixtures[0].position, RigPosition::default());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn zero_position_is_omitted_and_a_placement_round_trips() {
+        let mut show = demo_show();
+        let path = temp_path("position");
+        show.save(&path).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            value["fixtures"][0].get("position").is_none(),
+            "the origin is the default and is not written"
+        );
+
+        show.fixtures[0].position = RigPosition::new(2.5, -1.25, 4.0);
+        show.save(&path).unwrap();
+        let loaded = Show::load(&path).unwrap();
+        assert_eq!(
+            loaded.fixtures[0].position,
+            RigPosition::new(2.5, -1.25, 4.0)
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_non_finite_or_distant_position_is_invalid() {
+        let mut show = demo_show();
+        show.fixtures[0].position = RigPosition::new(f64::NAN, 0.0, 0.0);
+        let problems = show.validate().join("\n");
+        assert!(problems.contains("position must be finite"), "{problems}");
+
+        show.fixtures[0].position = RigPosition::new(MAX_RIG_COORDINATE + 1.0, 0.0, 0.0);
+        let problems = show.validate().join("\n");
+        assert!(problems.contains("is outside -10000..10000"), "{problems}");
+    }
+
+    #[test]
+    fn an_unknown_position_field_is_rejected() {
+        let path = temp_path("bad-position");
+        let mut value = serde_json::to_value(demo_show()).unwrap();
+        value["fixtures"][0]["position"] = serde_json::json!({"x": 0, "y": 0, "z": 0, "w": 1});
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+        assert!(matches!(
+            Show::load(&path).unwrap_err(),
+            ShowError::Parse { .. }
+        ));
         let _ = fs::remove_file(&path);
     }
 
@@ -1828,13 +1946,13 @@ mod tests {
         let path = temp_path("future");
         fs::write(
             &path,
-            r#"{"format":"openlight-show","version":16,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
+            r#"{"format":"openlight-show","version":17,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
         )
         .unwrap();
         let error = Show::load(&path).unwrap_err();
         assert!(matches!(
             error,
-            ShowError::UnsupportedVersion { found: 16, .. }
+            ShowError::UnsupportedVersion { found: 17, .. }
         ));
         let _ = fs::remove_file(&path);
     }
@@ -1922,6 +2040,7 @@ mod tests {
             universe: 1,
             address: 3,
             home: BTreeMap::new(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let problems = show.validate();
@@ -2749,7 +2868,7 @@ mod tests {
         assert!(universe.input_trigger.is_none());
         show.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 15"), "{saved}");
+        assert!(saved.contains("\"version\": 16"), "{saved}");
         assert!(saved.contains("\"merge\": \"Off\""), "{saved}");
         let _ = fs::remove_file(&path);
     }
@@ -2803,7 +2922,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains("\"version\": 15"), "{text}");
+        assert!(text.contains("\"version\": 16"), "{text}");
         assert!(text.contains("\"pages\""), "{text}");
         assert!(
             !text.contains("\"page\": 1"),

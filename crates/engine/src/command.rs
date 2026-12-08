@@ -20,6 +20,7 @@
 //! Clear | Clear Values | Clear All
 //! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"] [Name "Robin 1"]
 //! Fixture 1 Invert Pan|Tilt Dmx|Encoder [On|Off]
+//! Fixture 1 Position 2 0 -3             place fixtures on the virtual stage
 //! Unpatch Fixture 1 Thru 3
 //! Clone Fixture 1 At 1.101 [Count 8] [Step 4]  copy a fixture across the rig
 //! Patch Check                             overlaps, gaps and overflow
@@ -102,7 +103,7 @@ use std::fmt;
 use crate::color::{self, ColorSpec};
 use crate::matricks::{AlignTransition, MatricksProperty, MAX_MATRICKS, MAX_SHUFFLE_SEED};
 use crate::playback::{Curve, ExecutorMode, Trigger};
-use crate::show::{Axis, InputPriority, InputTrigger, LossPolicy, MergeMode};
+use crate::show::{Axis, InputPriority, InputTrigger, LossPolicy, MergeMode, RigPosition};
 use crate::timecode::TimecodeSource;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -250,6 +251,12 @@ pub enum Command {
         axis: Axis,
         encoder: bool,
         on: bool,
+    },
+    /// `Fixture 1 Position <x> <y> <z>`: place fixtures in the virtual stage.
+    SetPosition {
+        fixtures: Option<Vec<u16>>,
+        group: Option<u16>,
+        position: RigPosition,
     },
     /// `Clone Fixture 1 At 1.101 [Count 8] [Step 4]`.
     Clone {
@@ -1289,6 +1296,59 @@ impl Parser<'_> {
         }
     }
 
+    /// True when `Position` is followed by exactly three signed numbers.
+    ///
+    /// `Position` is also a palette feature and can be a channel attribute, so
+    /// the bare form (`Fixture 1 Position`) and the one-number set form
+    /// (`Fixture 1 Position 2`) must keep their old meaning. Only the
+    /// unambiguous three-coordinate form is placement.
+    fn position_at(&self) -> bool {
+        if self.tokens.len() != self.position + 4 {
+            return false;
+        }
+        if !matches!(self.peek(), Some(Token::Word(word)) if word.eq_ignore_ascii_case("position"))
+        {
+            return false;
+        }
+        self.tokens[self.position + 1..].iter().all(|token| {
+            matches!(token, Token::Number(raw) | Token::Word(raw) if raw.parse::<f64>().is_ok())
+        })
+    }
+
+    /// Read `Position <x> <y> <z>` after [`Parser::position_at`] matched.
+    fn read_position(&mut self) -> Result<RigPosition, CommandError> {
+        self.position += 1;
+        let mut values = [0.0; 3];
+        for (index, axis) in ["x", "y", "z"].iter().enumerate() {
+            let raw = match self.bump() {
+                Some(Token::Number(raw)) | Some(Token::Word(raw)) => raw,
+                Some(other) => {
+                    return Err(CommandError::new(format!(
+                        "expected a {axis} coordinate, got {other}"
+                    )))
+                }
+                None => {
+                    return Err(CommandError::with_hint(
+                        format!("expected a {axis} coordinate"),
+                        "use `Fixture 1 Position <x> <y> <z>`",
+                    ))
+                }
+            };
+            let value: f64 = raw
+                .parse()
+                .map_err(|_| CommandError::new(format!("`{raw}` is not a {axis} coordinate")))?;
+            if !value.is_finite() || value.abs() > crate::show::MAX_RIG_COORDINATE {
+                return Err(CommandError::new(format!(
+                    "{axis} coordinate {raw} is outside -{}..{}",
+                    crate::show::MAX_RIG_COORDINATE,
+                    crate::show::MAX_RIG_COORDINATE
+                )));
+            }
+            values[index] = value;
+        }
+        Ok(RigPosition::new(values[0], values[1], values[2]))
+    }
+
     fn command(&mut self) -> Result<Command, CommandError> {
         let Some(token) = self.peek().cloned() else {
             return Err(CommandError::new("empty command"));
@@ -1764,6 +1824,14 @@ impl Parser<'_> {
         }
         if self.eat_word("default") {
             return self.default_action(Some(fixtures), None);
+        }
+        if self.position_at() {
+            let position = self.read_position()?;
+            return Ok(Command::SetPosition {
+                fixtures: Some(fixtures),
+                group: None,
+                position,
+            });
         }
         if matches!(self.peek(), Some(Token::Word(_))) {
             return self.channel_set_action(Some(fixtures), None);
@@ -2679,6 +2747,14 @@ impl Parser<'_> {
         }
         if self.eat_word("default") {
             return self.default_action(None, Some(number));
+        }
+        if self.position_at() {
+            let position = self.read_position()?;
+            return Ok(Command::SetPosition {
+                fixtures: None,
+                group: Some(number),
+                position,
+            });
         }
         if matches!(self.peek(), Some(Token::Word(_))) {
             return self.channel_set_action(None, Some(number));
@@ -3957,6 +4033,50 @@ mod tests {
                 fixtures: Some(vec![3])
             }
         );
+    }
+
+    #[test]
+    fn three_coordinates_place_fixtures_but_other_position_forms_stay_sets() {
+        assert_eq!(
+            command("Fixture 1 Position 2 0 -3"),
+            Command::SetPosition {
+                fixtures: Some(vec![1]),
+                group: None,
+                position: RigPosition::new(2.0, 0.0, -3.0),
+            }
+        );
+        assert_eq!(
+            command("Group 2 Position -1.5 4 0.25"),
+            Command::SetPosition {
+                fixtures: None,
+                group: Some(2),
+                position: RigPosition::new(-1.5, 4.0, 0.25),
+            }
+        );
+        assert_eq!(
+            command("Fixture 1 Position"),
+            Command::SetChannelSet {
+                fixtures: Some(vec![1]),
+                group: None,
+                attribute: "Position".into(),
+                target: None,
+            }
+        );
+        assert_eq!(
+            command("Fixture 1 Position 2"),
+            Command::SetChannelSet {
+                fixtures: Some(vec![1]),
+                group: None,
+                attribute: "Position".into(),
+                target: Some(SetTarget::Index(2)),
+            }
+        );
+        assert!(error("Fixture 1 Position 1 2")
+            .message
+            .contains("unexpected"));
+        assert!(error("Fixture 1 Position 10001 0 0")
+            .message
+            .contains("outside"));
     }
 
     #[test]

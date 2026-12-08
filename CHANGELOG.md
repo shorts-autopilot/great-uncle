@@ -8,6 +8,23 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- A 3D Viewer window and fixture positions. `Fixture 1 Position <x> <y> <z>` and
+  `Group 1 Position …` store metres on a Z-up stage (+X stage left, +Y upstage,
+  +Z height), the origin is the default, and the reply prints no unit. The
+  window is an ordinary workspace tile: the wheel dollies along the line of
+  sight, a left drag orbits in place, a right drag pans so the content follows
+  the pointer, and each window owns a session-only camera that is never saved
+  or journaled. It paints a dark floor with a one-metre grid, an origin marker,
+  a marker at every fixture position (a full body for the nearest 128) with a
+  number on the nearest ones, and translucent beams with elliptical floor pools
+  tinted by the rendered colour and scaled by dimmer, using the painter's
+  algorithm only — no GL work, no depth buffer, no new dependency.
+  Beam, body and label detail is capped for large rigs, and while a viewer is
+  open on a rig over 64 fixtures the desktop refreshes only the rig every
+  50 ms, stretching that floor for very large patches. Show format v16 adds the
+  per-fixture `position`; the origin is omitted from the file, a v15 show loads
+  at the origin, and v16 is one-way — keep a backup before opening a v16 show
+  in an older build.
 - The Patch window now follows the desk: a fixture table with FID, name, type,
   mode, address and the four Pan/Tilt DMX and encoder invert boxes. Right-click
   an address to edit it; each box runs `Fixture n Invert Pan|Tilt Dmx|Encoder
@@ -27,14 +44,14 @@ All notable changes to OpenLight are recorded here. The format follows
   adds
   the per-fixture `invert` block; a v14 show loads with every flag off, and the
   DMX flags flip the rendered Pan and Tilt bytes.
-- A window workspace model for the desktop GUI: a 12 × 8 snap grid, 17 window
+- A window workspace model for the desktop GUI: a 12 × 8 snap grid, 18 window
   kinds, placement that prefers a clicked cell, non-overlapping move and resize
   rules, and close. Layout is session state rather than show/desk data, and
   every widget action still writes command text through `App::execute`. Command
   history is bounded at 100 entries. The window opens on the empty canvas; its
   chrome was stripped back so the UI can be rebuilt piece by piece on the
   operator's direction. The Add Window picker opens at the clicked cell, and a
-  tile places that window there and closes the picker. Every one of the 17 kinds
+  tile places that window there and closes the picker. Every one of the 18 kinds
   now draws a pane from the same `Snapshot` the terminal lists from, and its
   controls write the same commands: fixture sheet and patch, sequence sheet with
   transport, the five pool views, timecode viewer, playbacks and masters faders,

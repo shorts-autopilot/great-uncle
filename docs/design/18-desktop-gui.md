@@ -92,6 +92,7 @@ framework" is the decision most expensive to reverse.
 | Pools | palettes, groups, worlds, filters, effects | apply, activate, delete |
 | Timecode | tracks, events, markers, playhead | start/stop/locate, add event |
 | Status | universes, rates, errors, journal, blind/blackout/lock | blackout, lock |
+| 3D Viewer | `listings.rig`, one row per fixture with position and look | dolly, pan and orbit the camera; read-only stage |
 
 - Nine faders is the first cut (executor numbers 1–9 plus grand), drawn as
   vertical sliders with a keyboard step of 5% and a mouse drag; a fader is the
@@ -123,7 +124,11 @@ output threads    item 05's workers, unchanged
 ```
 
 The UI requests a snapshot only when `revision` changed or 250 ms passed (for
-status counters), so an idle desk costs one lock every quarter second.
+status counters), so an idle desk costs one lock every quarter second. While a
+3D Viewer is open the stage is refreshed every 50 ms: a small rig takes a full
+snapshot at that rate, and a large one refreshes only `App::rig_snapshot()`
+between the full snapshots, whose floor stretches with the patch so a huge rig
+cannot spend the whole UI thread on snapshots.
 
 ## Implementation plan
 
@@ -161,8 +166,10 @@ status counters), so an idle desk costs one lock every quarter second.
 
 ## Boundaries
 
-- No 3D visualiser, no fixture-position rendering (MVR dropped positions in item
-  13; there is nothing to draw), no pixel mapping.
+- No pixel mapping, fixture rotation, arrangement/calibration tool, stage or
+  camera presets, render-quality setting or saved cameras. Item 26 adds the 3D
+  Viewer and reads the positions the show stores; decoding MVR matrices is still
+  outside item 13.
 - No drag-and-drop cue reordering in the first cut (item 10's `Move` is the
   operation; a list widget can come later).
 - No wheel/gobo image editors, no touch/tablet layout, no themes.

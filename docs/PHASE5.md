@@ -566,12 +566,12 @@ formats are unchanged. The hardware and display proof remains the release gate.
 
 The desktop window no longer opens as a fixed five-pane viewer. It starts on a
 blank **Screen 1** with a 12 × 8 snap grid: dark screen, dotted cell-edge grid
-lines and the empty-state text. The workspace model keeps the 17 window kinds —
-Fixture Sheet, Sequence Sheet, Playbacks, Pools, Presets, Groups, Worlds,
-Filters, Effects, Timecode Viewer, Command Line, Command Line History, DMX
-Sheet, Masters, Running Playbacks, Patch and Status — with their default sizes, minimum sizes and
-tab grouping, and it keeps placement, non-overlap, move, resize and close. That
-model is headless and unit-tested.
+lines and the empty-state text. The workspace model keeps the 18 window kinds —
+3D Viewer, Fixture Sheet, Sequence Sheet, Playbacks, Pools, Presets, Groups,
+Worlds, Filters, Effects, Timecode Viewer, Command Line, Command Line History,
+DMX Sheet, Masters, Running Playbacks, Patch and Status — with their default
+sizes, minimum sizes and tab grouping, and it keeps placement, non-overlap,
+move, resize and close. That model is headless and unit-tested.
 
 The window's chrome is still deliberately gone: the top bar, left control rail
 and global command line were removed so the UI can be rebuilt one piece at a
@@ -586,15 +586,59 @@ and close.
 
 The original catalogue is still recorded in
 [`design/25-window-workspace.md`](design/25-window-workspace.md), including the
-official grandMA3 windows this build cannot fill — 3D and layout viewers,
+official grandMA3 windows this build cannot fill — layout viewers,
 content/phaser/recipe editors, MAtricks, selection grids, media and user pools,
-menus, saved views and quickeys — and the subsystem each one waits for.
+menus, saved views and quickeys — and the subsystem each one waits for. Item 26
+fills the 3D Viewer slot with the minimal stage described below.
 
 `Model` keeps the command-only mutation path: selecting a fixture, recalling a
 pool or moving a fader writes command text through `App::execute`, and a
 bounded 100-entry command history is still in the model. The GUI feature
 compiles and passes clippy, but no frame, drag or resize has been seen on a real
 display here.
+
+## 3D viewer (26)
+
+A fixture now has a place on a stage. `Fixture 1 Position 2 0 -3` and
+`Group 1 Position -2 1 4` store metres on a Z-up stage: +X stage left, +Y
+upstage, +Z height, floor at zero. The origin is the default, the reply prints
+no unit, and the write goes through the same validated, undoable, journaled and
+lock-aware path as every other edit. Show format v16 adds the per-fixture
+`position`; it is omitted while it is the origin, a v15 show loads at the
+origin, and v16 is one-way.
+
+`Add Window → 3D Viewer` places an ordinary tile: title bar, close button,
+title-bar drag and corner resize are the shared gestures, and each window owns
+its own camera. The wheel dollies along the line of sight (about a metre per
+notch), a left drag turns the camera in place at 0.3° per point with pitch
+clamped at ±89°, and a right drag pans on the camera's right/up basis so the
+content follows the pointer. Cameras are session state: never in the show,
+never in the desk, never sent as a command.
+
+The body is a dark stage with a one-metre grid and an origin marker, a marker
+at every fixture position (a full body for the nearest 128) with a number on
+the nearest ones, and a translucent beam with an elliptical floor pool tinted
+by the fixture's rendered colour and scaled by its dimmer. Projection,
+near-plane clipping and beam geometry are pure Rust in `view3d.rs` with no egui
+or engine dependency; the painter uses `egui::Mesh` and convex polygons only —
+no GL work, no depth buffer, no new dependency and no `unsafe`. Pan and tilt are
+physical degrees centred on the channel's midpoint, so a symmetric `-270..270`
+profile and an imported `0..540` profile both read 0° at 50 %.
+
+The Fixture Sheet and the rig are built from one `Stage`, so a cue or effect
+cannot show one value in the sheet and another in the viewer. Detail is capped
+for large rigs — the 128 nearest bodies, the 64 nearest beams (16 segments, 8
+above 64 fixtures) and the 64 nearest labels — and while a viewer is open on a
+rig over 64 fixtures the desktop takes a rig-only snapshot every 50 ms, with
+the full snapshot still every 250 ms. Each further block of 512 fixtures adds another 250 ms and 50 ms
+to those two floors, because the rig read grows with the patch: 4 096 fixtures
+refresh the beams every 400 ms and the full snapshot every 2 s. The engine lock
+is held while a snapshot is built, never while painting.
+
+What is deliberately missing: fixture rotation, stage presets, MVR matrix,
+truss or mesh import, pixel mapping, saved cameras, render-quality settings and
+shadow quality. The painter sorts translucent shapes back to front, so
+overlapping beams can order imperfectly where a depth pass would not.
 
 ## Known limitations
 
@@ -612,8 +656,9 @@ display here.
   workspace model and command mapping are tested headless, the GUI feature
   compiles and passes clippy, and the X11/Wayland builds are wired, but window
   creation, first-frame latency, visual layout, title-bar drag feel and resize
-  feel were not observed in this environment. The build host has no display, so
-  the glow renderer has not rendered a frame. See [`DESKTOP.md`](DESKTOP.md).
+  feel were not observed in this environment, and the 3D Viewer's camera feel
+  and beam contrast are equally unseen. The build host has no display, so the
+  glow renderer has not rendered a frame. See [`DESKTOP.md`](DESKTOP.md).
 - **The hardware probe has not met a real adapter.** Its timing, timeout and
   report logic are tested against a pty and a blocking fake, and the macOS and
   Windows backends are compile-checked, but electrical timing on actual

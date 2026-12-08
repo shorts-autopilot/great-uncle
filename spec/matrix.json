@@ -49627,7 +49627,7 @@
    "module": "patch",
    "phase": 1,
    "scope": "product",
-   "status": "out-of-scope",
+   "status": "in-progress",
    "source": {
     "ext_id": "patch_position_fixtures",
     "url": "https://help.malighting.com/grandMA3/2.2/HTML/patch_position_fixtures.html",
@@ -49758,7 +49758,7 @@
    "module": "patch",
    "phase": 1,
    "scope": "product",
-   "status": "out-of-scope",
+   "status": "in-progress",
    "source": {
     "ext_id": "patch_3d_viewer",
     "url": "https://help.malighting.com/grandMA3/2.2/HTML/patch_3d_viewer.html",

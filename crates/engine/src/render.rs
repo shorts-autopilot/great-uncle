@@ -547,6 +547,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         show.groups.push(Group {
@@ -636,6 +637,7 @@ mod tests {
             universe: 2,
             address: 1,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let programmer = programmer(&show, &[(1, "Dimmer", 1.0), (2, "Dimmer", 1.0)]);
@@ -709,6 +711,7 @@ mod tests {
             universe: 1,
             address: 1,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         show
@@ -735,6 +738,7 @@ mod tests {
             universe: 1,
             address: 3,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let programmer = programmer(&show, &[(1, "Pan", 1.0)]);
@@ -765,6 +769,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         show

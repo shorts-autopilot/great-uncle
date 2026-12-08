@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::builder::FixtureTypeFile;
-use crate::color::{self, ColorSpec};
+use crate::color::{self, ColorSpec, Rgb};
 use crate::command::{
     self, Command, CommandError, EffectRate, Level, LevelSource, PlaybackRef, ReportKind,
     SetTarget, StoreMode, TimecodeAction, TriggerArg,
@@ -25,15 +25,15 @@ use crate::effect::{
     MAX_SPREAD_DEGREES, MIN_BPM,
 };
 use crate::files;
-use crate::fixture_type::{split_key, Channel, FixtureType, SetSelector, DIMMER};
+use crate::fixture_type::{split_key, Channel, FixtureType, Mode, SetSelector, DIMMER};
 use crate::gdtf;
 use crate::history::{History, Snapshot};
 use crate::input::InputMixer;
 use crate::journal::ReplayFrom;
 use crate::levels::Levels;
 use crate::listing::{
-    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RowRun,
-    SheetCell, SheetRow, SheetTable, SheetValue, TimecodeRow, TimecodeRowKind,
+    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RigFixture,
+    RowRun, SheetCell, SheetRow, SheetTable, SheetValue, TimecodeRow, TimecodeRowKind,
 };
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
@@ -47,8 +47,8 @@ use crate::playback::{
 use crate::pools::{Filter, Group, World};
 use crate::render::{self, Highlight, OutputFrame, Stage};
 use crate::show::{
-    Axis, Fixture, InputPriority, InputTrigger, LossPolicy, MergeMode, Show, MAX_FIXTURES,
-    MAX_RATE_MASTER,
+    Axis, Fixture, InputPriority, InputTrigger, LossPolicy, MergeMode, RigPosition, Show,
+    MAX_FIXTURES, MAX_RATE_MASTER,
 };
 use crate::timecode::{
     self, Action, Event, Marker, TimecodePlayer, TimecodeShow, TimecodeSource, MAX_FPS, MIN_FPS,
@@ -690,6 +690,11 @@ impl Engine {
                 encoder,
                 on,
             } => self.set_invert(&fixtures, axis, encoder, on),
+            Command::SetPosition {
+                fixtures,
+                group,
+                position,
+            } => self.set_position(fixtures, group, position),
             Command::Clone {
                 fixture,
                 universe,
@@ -1706,7 +1711,14 @@ impl Engine {
                 .as_ref()
                 .map(|fixture| fixture.home.clone())
                 .unwrap_or_default(),
-            invert: existing.map(|fixture| fixture.invert).unwrap_or_default(),
+            position: existing
+                .as_ref()
+                .map(|fixture| fixture.position)
+                .unwrap_or_default(),
+            invert: existing
+                .as_ref()
+                .map(|fixture| fixture.invert)
+                .unwrap_or_default(),
         };
         let mode_label = mode.name.clone();
 
@@ -1843,6 +1855,7 @@ impl Engine {
                 universe,
                 address: offset,
                 home: fixture.home.clone(),
+                position: fixture.position,
                 invert: fixture.invert,
             });
             placed.push(range);
@@ -2096,6 +2109,7 @@ impl Engine {
                 universe: row.universe,
                 address: row.address,
                 home: Default::default(),
+                position: Default::default(),
                 invert: Default::default(),
             });
         }
@@ -2724,8 +2738,9 @@ impl Engine {
         CommandOutcome::with_lines(lines)
     }
 
-    /// Sheet rows for a front end: the same values `Sheet` prints, as data.
-    pub fn sheet_rows(&self) -> Vec<SheetRow> {
+    /// Run `f` with one rendered stage, so the sheet and the 3D rig read the
+    /// same levels from one playback/effect snapshot.
+    fn with_stage<R>(&self, f: impl FnOnce(&Stage<'_>) -> R) -> R {
         let playback = self.playback.output();
         let effects = self.effects.output(
             &self.show,
@@ -2741,6 +2756,15 @@ impl Engine {
             &self.desk.masters,
             self.desk.blackout_master(self.clock),
         );
+        f(&stage)
+    }
+
+    /// Sheet rows for a front end: the same values `Sheet` prints, as data.
+    pub fn sheet_rows(&self) -> Vec<SheetRow> {
+        self.with_stage(|stage| self.sheet_rows_with(stage))
+    }
+
+    fn sheet_rows_with(&self, stage: &Stage<'_>) -> Vec<SheetRow> {
         let mut fixtures: Vec<&Fixture> = self.show.fixtures.iter().collect();
         fixtures.sort_by_key(|fixture| fixture.number);
         fixtures
@@ -2783,6 +2807,49 @@ impl Engine {
                         value: SheetValue::from_level(level, channel, unit),
                     });
                 }
+                row
+            })
+            .collect()
+    }
+
+    /// The patched rig in stage space, for the 3D Viewer.
+    pub fn rig_rows(&self) -> Vec<RigFixture> {
+        self.with_stage(|stage| self.rig_rows_with(stage))
+    }
+
+    fn rig_rows_with(&self, stage: &Stage<'_>) -> Vec<RigFixture> {
+        let mut fixtures: Vec<&Fixture> = self.show.fixtures.iter().collect();
+        fixtures.sort_by_key(|fixture| fixture.number);
+        fixtures
+            .into_iter()
+            .map(|fixture| {
+                let mut row = RigFixture {
+                    number: fixture.number,
+                    position: fixture.position,
+                    pan_degrees: 0.0,
+                    tilt_degrees: 0.0,
+                    dimmer: 1.0,
+                    color: Rgb::new(0.8, 0.8, 0.8),
+                    beam_degrees: DEFAULT_BEAM_DEGREES,
+                    error: None,
+                };
+                let (_, mode) = match self.show.mode_for(fixture) {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        row.error = Some(error);
+                        return row;
+                    }
+                };
+                let level = |attribute: &str| stage.level(fixture, attribute);
+                row.pan_degrees = centred_degrees(mode, "Pan", level("Pan"));
+                row.tilt_degrees = centred_degrees(mode, "Tilt", level("Tilt"));
+                row.dimmer = if mode.channel_for("Dimmer").is_some() {
+                    level("Dimmer").clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                row.color = color::swatch(mode, level).unwrap_or(Rgb::new(0.8, 0.8, 0.8));
+                row.beam_degrees = beam_degrees(mode, level);
                 row
             })
             .collect()
@@ -2956,17 +3023,21 @@ impl Engine {
 
     /// Every listing, built under the caller's engine lock.
     pub fn listings(&self) -> Listings {
-        let sheet = self.sheet_rows();
-        let sheet_table = SheetTable::from_rows(&sheet);
-        Listings {
-            sheet,
-            sheet_table,
-            types: self.fixture_type_rows(),
-            playback: self.playback_rows(),
-            pools: self.pool_rows(),
-            timecode: self.timecode_rows(),
-            status: self.status_lines(),
-        }
+        self.with_stage(|stage| {
+            let sheet = self.sheet_rows_with(stage);
+            let sheet_table = SheetTable::from_rows(&sheet);
+            let rig = self.rig_rows_with(stage);
+            Listings {
+                sheet,
+                sheet_table,
+                rig,
+                types: self.fixture_type_rows(),
+                playback: self.playback_rows(),
+                pools: self.pool_rows(),
+                timecode: self.timecode_rows(),
+                status: self.status_lines(),
+            }
+        })
     }
 
     /// Fixture types as the Patch window's library lists them: sorted by key,
@@ -5914,6 +5985,32 @@ impl Engine {
         Ok(CommandOutcome::message(message))
     }
 
+    /// `Fixture 1 Position <x> <y> <z>`: place fixtures on the virtual stage.
+    fn set_position(
+        &mut self,
+        fixtures: Option<Vec<u16>>,
+        group: Option<u16>,
+        position: RigPosition,
+    ) -> Result<CommandOutcome, CommandError> {
+        let targets = self.home_targets(fixtures, group)?;
+        let label = match group {
+            Some(number) => format!("Group {number}"),
+            None => format!("Fixture {}", format_fixture_list(&targets)),
+        };
+        let message = self.mutate(|show| {
+            for number in &targets {
+                if let Some(index) = show.fixture_index(*number) {
+                    show.fixtures[index].position = position;
+                }
+            }
+            Ok(format!(
+                "{label} position {} {} {}",
+                position.x, position.y, position.z
+            ))
+        })?;
+        Ok(CommandOutcome::message(message))
+    }
+
     /// `Fixture 1 Default …`: the base look below the programmer and playback.
     fn set_home(
         &mut self,
@@ -8765,6 +8862,7 @@ pub const HELP: &[&str] = &[
     "Clear | Clear Values | Clear All        selection / programmer values",
     "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"] [Name \"<name>\"]",
     "Fixture 1 Invert Pan|Tilt Dmx|Encoder [On|Off]   flip a patch channel",
+    "Fixture 1 Position 2 0 -3             place fixtures on the virtual stage",
     "Clone Fixture 1 At 1.101 [Count 8] [Step 4]   copy a fixture across the rig",
     "Patch Check / Patch Import \"rig.csv\"          check or replace the patch",
     "Report Patch|Cues|Palettes|Status|Show [<sequence>] \"file\"",
@@ -8943,6 +9041,46 @@ fn starts_wait(statement: &str) -> bool {
         .is_some_and(|word| word.eq_ignore_ascii_case("wait"))
 }
 
+/// A pan or tilt level read in degrees from the channel's neutral midpoint.
+///
+/// Profiles describe pan and tilt either symmetrically (-270..270) or from a
+/// zero end (0..540). Subtracting the midpoint makes the viewer's zero mean
+/// "straight ahead" in both cases, while the Fixture Sheet keeps showing the
+/// profile's own physical values.
+fn centred_degrees(mode: &Mode, attribute: &str, level: f64) -> f64 {
+    let Some(channel) = mode.channel_for(attribute) else {
+        return 0.0;
+    };
+    let Some(centre) = channel.physical_at_level(0.5) else {
+        return 0.0;
+    };
+    channel
+        .physical_at_level(level)
+        .map_or(0.0, |value| value - centre)
+}
+
+/// Beam angle for a mode without a zoom, beam-angle or beam channel: wide
+/// enough to read on stage without swallowing the rig.
+const DEFAULT_BEAM_DEGREES: f64 = 20.0;
+
+/// The full beam angle for the viewer: a zoom or beam-angle channel when the
+/// mode has one, otherwise [`DEFAULT_BEAM_DEGREES`] so every fixture can cast a
+/// visible beam.
+fn beam_degrees(mode: &Mode, level: impl Fn(&str) -> f64) -> f64 {
+    for attribute in ["Zoom", "BeamAngle", "Beam"] {
+        let Some(channel) = mode.channel_for(attribute) else {
+            continue;
+        };
+        let Some(value) = channel.physical_at_level(level(attribute)) else {
+            continue;
+        };
+        if value.is_finite() && value > 0.0 {
+            return value.clamp(1.0, 179.0);
+        }
+    }
+    DEFAULT_BEAM_DEGREES
+}
+
 /// Compact fixture list: `1 Thru 3 + 7`.
 fn format_fixture_list(fixtures: &[u16]) -> String {
     let mut numbers = fixtures.to_vec();
@@ -9090,6 +9228,7 @@ mod tests {
                 universe: 1,
                 address: 1 + (number - 1) * 4,
                 home: Default::default(),
+                position: Default::default(),
                 invert: Default::default(),
             });
         }
@@ -9108,6 +9247,7 @@ mod tests {
                 universe: 1,
                 address: 1 + (number - 1) * 3,
                 home: Default::default(),
+                position: Default::default(),
                 invert: Default::default(),
             });
         }
@@ -9127,6 +9267,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         Engine::new(show)
@@ -9452,6 +9593,7 @@ mod tests {
             universe: 1,
             address: 1,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let mut engine = Engine::new(show);
@@ -10502,6 +10644,46 @@ mod tests {
     }
 
     #[test]
+    fn a_position_is_stored_undone_and_applied_through_a_group() {
+        let mut engine = two_fixture_engine();
+        let outcome = engine.execute("Fixture 1 Position 2 0 -3").unwrap();
+        assert_eq!(outcome.lines[0], "Fixture 1 position 2 0 -3");
+        assert_eq!(
+            engine.show().fixture(1).unwrap().position,
+            RigPosition::new(2.0, 0.0, -3.0)
+        );
+
+        engine.execute("Undo").unwrap();
+        assert_eq!(
+            engine.show().fixture(1).unwrap().position,
+            RigPosition::default()
+        );
+        engine.execute("Redo").unwrap();
+        assert_eq!(
+            engine.show().fixture(1).unwrap().position,
+            RigPosition::new(2.0, 0.0, -3.0)
+        );
+
+        engine.execute("Fixture 1 Thru 2 Position 0 5 6").unwrap();
+        for number in [1, 2] {
+            assert_eq!(
+                engine.show().fixture(number).unwrap().position,
+                RigPosition::new(0.0, 5.0, 6.0)
+            );
+        }
+
+        engine.execute("Fixture 1 Thru 2").unwrap();
+        engine.execute("Store Group 1").unwrap();
+        engine.execute("Group 1 Position -1 1 1").unwrap();
+        for number in [1, 2] {
+            assert_eq!(
+                engine.show().fixture(number).unwrap().position,
+                RigPosition::new(-1.0, 1.0, 1.0)
+            );
+        }
+    }
+
+    #[test]
     fn a_group_is_selected_and_addressed_in_one_word() {
         let mut engine = two_fixture_engine();
         engine.execute("Fixture 1 Thru 2").unwrap();
@@ -10825,6 +11007,7 @@ mod tests {
             universe: 1,
             address: 10,
             home: BTreeMap::new(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let mut engine = Engine::new(show);
@@ -11760,6 +11943,7 @@ mod tests {
 
         for line in [
             "Fixture 1 At 50",
+            "Fixture 1 Position 1 2 3",
             "Store Cue 2",
             "Delete Cue 1",
             "Patch Fixture 9 At 1.101",
@@ -12243,6 +12427,7 @@ mod tests {
             universe: 1,
             address: 4,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         show.groups.push(Group {
@@ -12334,6 +12519,7 @@ mod tests {
             universe: 1,
             address: 2,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let mut engine = Engine::new(show);
@@ -12854,6 +13040,7 @@ mod tests {
             universe: 1,
             address: 5,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         // An unreadable mode still gets a row, marked with its error.
@@ -12865,6 +13052,7 @@ mod tests {
             universe: 1,
             address: 10,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let mut engine = Engine::new(show);
@@ -12902,6 +13090,186 @@ mod tests {
         assert_eq!(table.rows[0].patch(), "1.001");
         assert!(table.rows[2].error.is_some());
         assert!(table.rows[2].values.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn rig_rows_read_centred_angles_and_the_rendered_look() {
+        use crate::fixture_type::{AttributeDef, ChannelFunction};
+
+        let function = |name: &str, from: f64, to: f64| ChannelFunction {
+            name: name.into(),
+            dmx_from: 0,
+            dmx_to: 255,
+            physical_from: from,
+            physical_to: to,
+        };
+        let attribute = |name: &str, feature: &str, unit: &str| AttributeDef {
+            name: name.into(),
+            pretty: name.into(),
+            feature: feature.into(),
+            unit: unit.into(),
+        };
+        let channel = |offset: u16, attribute: &str, functions: Vec<ChannelFunction>| Channel {
+            offset,
+            fine_offset: None,
+            attribute: attribute.into(),
+            default_raw: 0,
+            functions,
+        };
+        let mut show = Show::new();
+        show.fixture_types.push(FixtureType {
+            manufacturer: "OpenLight".into(),
+            name: "Rig Test".into(),
+            description: String::new(),
+            attributes: vec![
+                attribute("Pan", "Position", "Degree"),
+                attribute("Tilt", "Position", "Degree"),
+                attribute("Dimmer", "Dimmer", "Percent"),
+                attribute("ColorAdd_R", "Color", "Percent"),
+                attribute("ColorAdd_G", "Color", "Percent"),
+                attribute("ColorAdd_B", "Color", "Percent"),
+                attribute("Zoom", "Beam", "Degree"),
+            ],
+            modes: vec![Mode {
+                name: "7ch".into(),
+                channels: vec![
+                    channel(1, "Pan", vec![function("Pan", -270.0, 270.0)]),
+                    channel(2, "Tilt", vec![function("Tilt", -135.0, 135.0)]),
+                    channel(3, "Dimmer", vec![function("Dimmer", 0.0, 100.0)]),
+                    channel(4, "ColorAdd_R", vec![function("Red", 0.0, 100.0)]),
+                    channel(5, "ColorAdd_G", vec![function("Green", 0.0, 100.0)]),
+                    channel(6, "ColorAdd_B", vec![function("Blue", 0.0, 100.0)]),
+                    channel(7, "Zoom", vec![function("Zoom", 10.0, 45.0)]),
+                ],
+            }],
+            home: Default::default(),
+        });
+        show.fixtures.push(Fixture {
+            number: 1,
+            name: "Rig Test".into(),
+            type_key: "OpenLight Rig Test".into(),
+            mode: "7ch".into(),
+            universe: 1,
+            address: 1,
+            home: Default::default(),
+            position: RigPosition::new(1.0, 2.0, 3.0),
+            invert: Default::default(),
+        });
+        let mut engine = Engine::new(show);
+        engine.execute("Fixture 1 At Pan 50").unwrap();
+        engine.execute("Fixture 1 At Tilt 50").unwrap();
+        engine.execute("Fixture 1 At Dimmer 40").unwrap();
+        engine.execute("Fixture 1 Color Red").unwrap();
+        engine.execute("Fixture 1 At Zoom 0").unwrap();
+
+        let listings = engine.listings();
+        let row = &listings.rig[0];
+        assert_eq!(row.position, RigPosition::new(1.0, 2.0, 3.0));
+        assert_eq!(row.pan_degrees, 0.0, "the middle of the pan range is zero");
+        assert_eq!(row.tilt_degrees, 0.0);
+        assert!((row.dimmer - 0.4).abs() < 1e-9);
+        assert_eq!(row.color, Rgb::new(1.0, 0.0, 0.0));
+        assert_eq!(row.beam_degrees, 10.0);
+
+        engine.execute("Fixture 1 At Pan 100").unwrap();
+        engine.execute("Fixture 1 At Pan 0").unwrap();
+        assert_eq!(engine.rig_rows()[0].pan_degrees, -270.0);
+        engine.execute("Fixture 1 At Tilt 100").unwrap();
+        assert_eq!(engine.rig_rows()[0].tilt_degrees, 135.0);
+    }
+
+    #[test]
+    fn rig_rows_follow_a_running_cue() {
+        let mut engine = two_fixture_engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Store Cue 1 Fade 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        let start = engine.clock();
+        engine.tick(start + Duration::from_secs(1));
+        let row = &engine.rig_rows()[0];
+        assert!(
+            (0.45..0.55).contains(&row.dimmer),
+            "half a two second fade should be about 50 %, got {}",
+            row.dimmer
+        );
+    }
+
+    #[test]
+    fn rig_rows_fall_back_to_a_full_dimmer_and_a_twenty_degree_beam() {
+        let engine = Engine::new(demo_moving_show());
+        let row = &engine.listings().rig[0];
+        assert_eq!(row.dimmer, 1.0, "a mode without a dimmer is fully on");
+        assert_eq!(
+            row.beam_degrees, 20.0,
+            "no zoom means the 20 degree fallback"
+        );
+        assert_eq!(row.pan_degrees, 0.0, "an uncalibrated pan is neutral");
+        assert_eq!(row.tilt_degrees, 0.0);
+    }
+
+    #[test]
+    fn rig_rows_tint_the_beam_with_the_colour_system() {
+        let mut cmy = Engine::new(demo_cmy_show());
+        cmy.execute("Fixture 1 At ColorSub_C 100").unwrap();
+        let row = &cmy.listings().rig[0];
+        assert!((row.color.r - 0.0).abs() < 1e-9, "{:?}", row.color);
+        assert!((row.color.g - 1.0).abs() < 1e-9, "{:?}", row.color);
+        assert!((row.color.b - 1.0).abs() < 1e-9, "{:?}", row.color);
+
+        let mut wheel = Engine::new(demo_wheel_show());
+        wheel.execute("Fixture 1 ColorWheel1 4").unwrap();
+        let row = &wheel.listings().rig[0];
+        assert!((row.color.b - 1.0).abs() < 1e-9, "{:?}", row.color);
+        assert!(row.color.r < 0.1 && row.color.g < 0.1, "{:?}", row.color);
+    }
+
+    /// Not part of the normal run. Measures the two reads a 3D Viewer uses on
+    /// the UI thread: the full listings a pane-heavy screen needs, and the
+    /// rig-only read that keeps a live stage moving.
+    ///
+    /// ```text
+    /// cargo test -p openlight-engine --release -- --ignored --nocapture measure_fixture_listing_cost
+    /// ```
+    #[test]
+    #[ignore = "performance measurement; run with --ignored --nocapture"]
+    fn measure_fixture_listing_cost() {
+        for count in [500u16, 4096] {
+            let mut show = demo_show();
+            for number in 2..=count {
+                show.fixtures.push(Fixture {
+                    number,
+                    name: format!("Wash {number}"),
+                    type_key: "OpenLight Demo Wash".into(),
+                    mode: "4ch".into(),
+                    universe: 1,
+                    address: 1 + (number - 1) * 4,
+                    home: Default::default(),
+                    position: RigPosition::new(f64::from(number), 0.0, 5.0),
+                    invert: Default::default(),
+                });
+            }
+            let engine = Engine::new(show);
+            let _ = engine.listings();
+            let runs = 20;
+            let start = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(engine.listings());
+            }
+            let per = start.elapsed() / runs;
+            let start = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(engine.rig_rows());
+            }
+            let rig_per = start.elapsed() / runs;
+            println!("{count}-fixture listings: {per:?} per snapshot; rig only: {rig_per:?}");
+            if count == 500 {
+                assert!(
+                    per < Duration::from_millis(100),
+                    "listings took {per:?}; the viewer cannot repaint at 20 fps"
+                );
+            }
+        }
     }
 
     #[test]

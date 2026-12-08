@@ -25,12 +25,14 @@ use engine::listing::Listings;
 use engine::render::OutputFrame;
 use engine::{Engine, InputBinding, Runtime, RuntimeConfig, TransportBinding};
 
+pub use engine::color::Rgb;
 pub use engine::listing::{
-    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow, RowRun, SheetCell,
-    SheetColumn, SheetRow, SheetTable, SheetTableRow, SheetValue, TimecodeRow, TimecodeRowKind,
+    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow, RigFixture, RowRun,
+    SheetCell, SheetColumn, SheetRow, SheetTable, SheetTableRow, SheetValue, TimecodeRow,
+    TimecodeRowKind,
 };
 pub use engine::playback::format_cue_number;
-pub use engine::{CommandError, CommandOutcome, RecoveryReport};
+pub use engine::{CommandError, CommandOutcome, RecoveryReport, RigPosition};
 
 /// Where the journal goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -415,6 +417,12 @@ impl App {
             desk: desk_view(&engine),
             playing: playing_views(&engine),
         }
+    }
+
+    /// Build only the stage rig. Used while a 3D Viewer is open, where the
+    /// beams need a fresh read far more often than the other panes do.
+    pub fn rig_snapshot(&self) -> Vec<RigFixture> {
+        lock(&self.engine).rig_rows()
     }
 
     /// The revision poll a UI uses to skip unchanged snapshots. It is

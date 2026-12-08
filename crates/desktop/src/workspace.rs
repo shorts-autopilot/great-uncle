@@ -11,7 +11,7 @@ pub const COLUMNS: u16 = 12;
 pub const ROWS: u16 = 8;
 
 /// Stable identity for one window on the screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(pub u64);
 
 /// A rectangle in grid cells. The origin is the upper-left cell.
@@ -52,6 +52,7 @@ impl GridRect {
 /// The window types that can be filled from the current snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WindowKind {
+    ThreeD,
     FixtureSheet,
     SequenceSheet,
     Playbacks,
@@ -73,7 +74,8 @@ pub enum WindowKind {
 
 impl WindowKind {
     /// Alphabetical, like the manual's All tab.
-    pub const ALL: [WindowKind; 17] = [
+    pub const ALL: [WindowKind; 18] = [
+        WindowKind::ThreeD,
         WindowKind::CommandLine,
         WindowKind::CommandLineHistory,
         WindowKind::DmxSheet,
@@ -95,6 +97,7 @@ impl WindowKind {
 
     pub fn title(self) -> &'static str {
         match self {
+            WindowKind::ThreeD => "3D Viewer",
             WindowKind::FixtureSheet => "Fixture Sheet",
             WindowKind::SequenceSheet => "Sequence Sheet",
             WindowKind::Playbacks => "Playbacks",
@@ -117,6 +120,7 @@ impl WindowKind {
 
     pub fn description(self) -> &'static str {
         match self {
+            WindowKind::ThreeD => "The rig on a lit stage, seen from any angle",
             WindowKind::FixtureSheet => "Every fixture's current parameter values",
             WindowKind::SequenceSheet => "Cues, triggers, timings and values",
             WindowKind::Playbacks => "Nine executor faders and the grand master",
@@ -140,6 +144,7 @@ impl WindowKind {
     /// Default placement size, in grid cells.
     pub fn default_size(self) -> (u16, u16) {
         match self {
+            WindowKind::ThreeD => (8, 6),
             WindowKind::FixtureSheet => (8, 5),
             WindowKind::SequenceSheet => (8, 5),
             WindowKind::Playbacks => (5, 4),
@@ -163,7 +168,7 @@ impl WindowKind {
     /// The smallest useful size, in grid cells.
     pub fn min_size(self) -> (u16, u16) {
         match self {
-            WindowKind::FixtureSheet | WindowKind::SequenceSheet => (4, 3),
+            WindowKind::ThreeD | WindowKind::FixtureSheet | WindowKind::SequenceSheet => (4, 3),
             WindowKind::Pools | WindowKind::Timecode | WindowKind::DmxSheet => (3, 3),
             WindowKind::CommandLine
             | WindowKind::CommandLineHistory
@@ -208,6 +213,7 @@ impl WindowTab {
 
     pub fn kinds(self) -> &'static [WindowKind] {
         const COMMON: &[WindowKind] = &[
+            WindowKind::ThreeD,
             WindowKind::FixtureSheet,
             WindowKind::SequenceSheet,
             WindowKind::Playbacks,
@@ -231,6 +237,7 @@ impl WindowTab {
             WindowKind::Masters,
         ];
         const TOOLS: &[WindowKind] = &[
+            WindowKind::ThreeD,
             WindowKind::Patch,
             WindowKind::Status,
             WindowKind::CommandLine,
@@ -539,6 +546,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_catalogue_has_eighteen_kinds_and_opens_with_the_3d_viewer() {
+        assert_eq!(WindowKind::ALL.len(), 18);
+        assert_eq!(WindowKind::ALL[0], WindowKind::ThreeD);
+        assert_eq!(WindowKind::ThreeD.title(), "3D Viewer");
+        assert_eq!(WindowKind::ThreeD.default_size(), (8, 6));
+        assert_eq!(WindowKind::ThreeD.min_size(), (4, 3));
+        assert!(WindowTab::Common.kinds().contains(&WindowKind::ThreeD));
+        assert!(WindowTab::Tools.kinds().contains(&WindowKind::ThreeD));
     }
 
     #[test]

@@ -871,6 +871,7 @@ mod tests {
             universe: 2,
             address: 1,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         let mut engine = Engine::new(show);

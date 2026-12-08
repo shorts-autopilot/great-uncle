@@ -3,7 +3,7 @@
 **Rank** 9 (follow-up) · **Order** 25 · **Size** L · **No format change** · **Depends on** 18 (desktop GUI), 24 (file menu)
 
 **State** built, then deliberately stripped back to the canvas. The workspace
-model, the 17-window catalogue and the command-only model are tested; the
+model, the 18-window catalogue and the command-only model are tested; the
 surrounding UI is being rebuilt one piece at a time on the operator's direction.
 Nothing in this document prescribes the next UI piece.
 
@@ -79,8 +79,8 @@ pub struct GridRect {
 }
 
 pub enum WindowKind {
-    FixtureSheet, SequenceSheet, Playbacks, Pools, Presets, Groups, Worlds,
-    Filters, Effects, Timecode, CommandLineHistory, DmxSheet, Masters,
+    ThreeD, FixtureSheet, SequenceSheet, Playbacks, Pools, Presets, Groups,
+    Worlds, Filters, Effects, Timecode, CommandLineHistory, DmxSheet, Masters,
     RunningPlaybacks, Patch, Status,
 }
 
@@ -124,6 +124,7 @@ each body offers, so the catalogue is not a claim about a deferred window.
 
 | Window | Intended source | Intended actions |
 |---|---|---|
+| **3D Viewer** | `Listings.rig` | Read-only stage; wheel dolly, left-drag orbit, right-drag pan |
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` | Select sequence, Go |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
@@ -154,13 +155,13 @@ are deliberately deferred until their data or surface exists.
 
 | Category | Present in this build | Deferred, with what is missing |
 |---|---|---|
-| **Common** | Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, 3D Viewer, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, 3D, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
+| **Common** | 3D Viewer, Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
 | **Data Pools** | Groups, Worlds and Filters as filtered pool windows; Sequences through Sequence Sheet; Timecodes through Timecode Viewer; Effects through the existing effect pool | Bitmaps, Executor Configurations, Generators, Layouts, Macros, MAtricks, Pages, Plugins, Quickeys, Shapes, Timers — each needs its chapter's data model |
 | **Presets** | One generic Presets window over the existing palette pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, Video — this engine has one palette pool, not the feature-group and media pools |
 | **Pools** | The five live pool kinds: palette, group, world, filter and effect | Show data: Appearances, Data Pools, Gels, Scribbles, Tags, Timecode Slots, Universes, Users. Media: Gobos, Images, Meshes, Sounds, Symbols, Videos. User profile: Cameras, Encoder Bars, Render Qualities, Views — all need resource/media stores or a user profile |
-| **Tools** | Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, 3D Viewer, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, 3D/layout/media or RDM state |
+| **Tools** | 3D Viewer, Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, layout/media or RDM state |
 | **More** | Playbacks (the desk's fader surface), Masters, Running Playbacks and Command Line History | Bars: Align Bar, command wing Bar, Encoder Bar, Selection Bar, Step Bar. Playback: Custom Master Section, Xkeys. Info and system: Help, Info, Message Center, Oops, System Info, System Monitor, Trackpad — need bar surfaces, a custom-master editor, help/system data or the message/overlay model |
-| **All** | The 17 supported windows, sorted alphabetically like the manual | The union of every deferred name above |
+| **All** | The 18 supported windows, sorted alphabetically like the manual | The union of every deferred name above |
 
 The original picker's five tabs are a smaller adaptation of the manual's seven:
 Command Line History also appears on **Tools**, and Playbacks/Masters appear on
@@ -221,6 +222,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Masters | `desk` page, grand, rate, tempo, selection, blind and blackout |
 | Running Playbacks | `playing`, with target, cue, progress and state |
 | Status | `listings.status`, the same lines the `Status` command prints |
+| 3D Viewer | `listings.rig`: floor, grid, fixture bodies, beams and floor pools, with a camera per window |
 
 The Fixture Sheet reads each cell in the attribute's own terms — degrees for
 position, percent for intensity, the set name for a wheel — and keeps its
@@ -253,8 +255,9 @@ Class are omitted because this engine has neither. Please patches one line per
 fixture (`Patch Fixture n At 1.101 Type "..." Mode "..." Name "..."`), so the
 new fixtures appear in the table through the same command path as the terminal.
 
-Invert flags are show data. Show format v15 adds the per-fixture `invert` block;
-a v14 document loads with every flag off. The DMX flags flip the rendered Pan
+Invert flags are show data. Show format v15 added the per-fixture `invert`
+block, and v16 adds the per-fixture `position`; older documents load with every
+flag off and every fixture at the origin. The DMX flags flip the rendered Pan
 and Tilt bytes; the encoder flags are stored for a future encoder surface.
 
 ### The command builder
@@ -336,6 +339,9 @@ the input when the rebuild reaches it; there is no second execution path.
    Window box back as an empty surface reached by clicking the canvas.
 7. Made the grid dotted, anchored the picker at the clicked point, and filled
    it with the category tabs and catalogue tiles (display only).
+8. Added the 18th kind, **3D Viewer**, with per-window cameras and a live stage
+   built from `Listings.rig`; design 26 owns the format, camera and display
+   details.
 
 ## Tests
 
@@ -351,8 +357,9 @@ the input when the rebuild reaches it; there is no second execution path.
   renumber the others.
 - **Clear** — removing all windows returns to the empty-screen state without
   touching the model input or engine revision.
-- **Catalogue** — every `WindowKind` appears in `All`, no kind is duplicated in
-  a tab, and every default size fits the grid and its minimum.
+- **Catalogue** — all 18 `WindowKind`s appear in `All`, no kind is duplicated in
+  a tab, every default size fits the grid and its minimum, and `3D Viewer` is
+  first alphabetically and in Common and Tools.
 - **History** — a successful command and a failed command each append one
   entry; the last entry records the error flag and message.
 - **Existing widget tests** — pool commands, fader commands, cue commands and
@@ -368,8 +375,11 @@ the input when the rebuild reaches it; there is no second execution path.
   screen is session-local and starts blank.
 - No drag-and-drop of pool objects, no window settings pop-ups, no column
   editor or themes editor.
-- No 3D viewer, layout viewer, content sheet, phaser/recipe editor, selection
-  grid, special dialog, MAtricks editor, Xkeys, RDM, media or plugin windows.
+- No layout viewer, content sheet, phaser/recipe editor, selection grid,
+  special dialog, MAtricks editor, Xkeys, RDM, media or plugin windows. The 3D
+  Viewer is the one visual stage this build has; its own boundaries (no
+  selection rail, stage presets, render quality, fixture rotation or saved
+  cameras) are in design 26.
 - No engine, show or desk format change.
 - No new command syntax; every action remains an existing command where one
   exists.

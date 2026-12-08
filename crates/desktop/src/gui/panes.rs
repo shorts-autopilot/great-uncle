@@ -16,10 +16,11 @@ use openlight_app::{format_cue_number, PlaybackRow, TimecodeRowKind};
 use openlight_desktop::model::{
     cue_command, delete_command, playback_command, pool_command, step_percent,
 };
+use openlight_desktop::workspace::WindowId;
 use openlight_desktop::workspace::WindowKind::{
     self, CommandLine, CommandLineHistory, DmxSheet, Effects, Filters, FixtureSheet, Groups,
-    Masters, Patch, Playbacks, Pools, Presets, RunningPlaybacks, SequenceSheet, Status, Timecode,
-    Worlds,
+    Masters, Patch, Playbacks, Pools, Presets, RunningPlaybacks, SequenceSheet, Status, ThreeD,
+    Timecode, Worlds,
 };
 
 use super::{Desktop, ACCENT, DANGER, MUTED, OK, PANE_FILL, WINDOW_HEADER};
@@ -92,8 +93,9 @@ fn visible_rows(view: Rect, body_top: f32, rows: usize) -> std::ops::Range<usize
 
 impl Desktop {
     /// Draw the pane for one window kind from the current snapshot.
-    pub(super) fn window_body(&mut self, kind: WindowKind, ui: &mut Ui) {
+    pub(super) fn window_body(&mut self, id: WindowId, kind: WindowKind, ui: &mut Ui) {
         match kind {
+            ThreeD => self.view3d_pane(id, ui),
             FixtureSheet => self.sheet(ui),
             SequenceSheet => self.playback(ui),
             Playbacks => self.playbacks(ui),

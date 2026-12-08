@@ -9,10 +9,11 @@
 //! A listing is a *snapshot of values*, never a handle into the engine. Every
 //! field is owned so the UI can drop the engine lock before drawing.
 
+use crate::color::Rgb;
 use crate::fixture_type::Channel;
 use crate::palette::pool_rank;
 use crate::render::ValueSource;
-use crate::show::Invert;
+use crate::show::{Invert, RigPosition};
 
 /// One parameter value on the Fixture Sheet, in the attribute's own terms.
 ///
@@ -144,6 +145,31 @@ pub struct SheetRow {
     /// Patch inverts stored on the fixture.
     pub invert: Invert,
     pub cells: Vec<SheetCell>,
+    /// Why the fixture's mode could not be read, if it could not.
+    pub error: Option<String>,
+}
+
+/// One fixture as the 3D Viewer draws it.
+///
+/// The position is the saved stage placement; the look is read from the same
+/// rendered levels the Fixture Sheet shows, so the viewer cannot disagree with
+/// the desk about pan, tilt, dimmer, colour or beam angle. Angles are centred
+/// on their channel's physical midpoint, which makes `0` the neutral direction
+/// for both symmetric ranges such as -270..270 and imported 0..540 profiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RigFixture {
+    pub number: u16,
+    pub position: RigPosition,
+    /// Degrees from the neutral pan position, positive stage left.
+    pub pan_degrees: f64,
+    /// Degrees from the neutral tilt position, positive upwards.
+    pub tilt_degrees: f64,
+    /// 0..=1 rendered dimmer. A mode without a dimmer is fully on.
+    pub dimmer: f64,
+    /// Rendered sRGB colour; neutral grey when the mode has no colour system.
+    pub color: Rgb,
+    /// Full beam angle in degrees: zoom or beam angle, else 20.
+    pub beam_degrees: f64,
     /// Why the fixture's mode could not be read, if it could not.
     pub error: Option<String>,
 }
@@ -369,6 +395,8 @@ pub struct Listings {
     pub sheet: Vec<SheetRow>,
     /// The same fixtures folded into the Fixture Sheet's one table.
     pub sheet_table: SheetTable,
+    /// The patched rig in stage space, for the 3D Viewer.
+    pub rig: Vec<RigFixture>,
     pub types: Vec<FixtureTypeRow>,
     pub playback: Vec<PlaybackRow>,
     pub pools: Vec<PoolRow>,

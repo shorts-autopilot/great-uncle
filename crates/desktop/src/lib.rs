@@ -7,6 +7,7 @@
 
 pub mod model;
 pub mod patch;
+pub mod view3d;
 pub mod workspace;
 
 pub use model::{CommandHistory, Model};

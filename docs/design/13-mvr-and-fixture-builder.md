@@ -52,9 +52,12 @@ the `zip` dependency already used by `gdtf.rs`.
 4. Patch fixtures at their MVR address. `Address` is `"universe.address"`; the
    universe must fit `MAX_UNIVERSE_NUMBER` and the address inside the universe,
    else the fixture is skipped with a warning that names it.
-5. Positions (`Matrix`) are **dropped with a counted warning** (`24 positions
-   ignored: no 3D model`). Storing a position with nothing that reads it would
-   be dead data in the show file.
+5. Positions (`Matrix`) are **dropped with a counted warning** (`24 MVR
+   placements ignored: the import does not read positions yet`). Show format v16
+   now stores a fixture position and item 26's 3D Viewer reads it, but decoding
+   an MVR matrix into the desk's axes (translation, rotation, scale and the
+   parent transform) is still out of scope. The warning says exactly that
+   instead of claiming there is no 3D model.
 6. The whole import is one `mutate`: types, universes and fixtures arrive
    together or not at all. Fixture names come from MVR, numbers are assigned
    from the next free number in import order, and a name collision gets a
@@ -125,7 +128,8 @@ importing them as 8-bit would silently degrade the rig.
 - **mvr** — a well-formed archive imports types, universes and addresses; two
   fixtures of one type import one profile; a missing GDTF skips that fixture and
   keeps the rest; an out-of-range address is skipped with its name; a broken zip
-  is an error that names the entry; positions produce one counted warning.
+  is an error that names the entry; ignored placements produce one counted
+  warning that says the import does not read positions yet.
 - **mvr** — importing twice replaces rather than duplicating (same fixture
   numbers if the show was empty; otherwise new numbers, documented).
 - **builder** — round-trip of a type through `.olft`; duplicate offsets, a
@@ -139,8 +143,9 @@ importing them as 8-bit would silently degrade the rig.
 
 ## Boundaries
 
-- **No geometry, no 3D preview, no layers as groups.** MVR is used as a patch
-  and profile carrier.
+- **No MVR geometry, truss or mesh import, and no layers as groups.** MVR is
+  used as a patch and profile carrier. Item 26's 3D Viewer draws the positions
+  the desk already stores; it does not read MVR matrices, trusses or meshes.
 - **No MVR export.** Writing a conforming scene description is a second project;
   the GDTF/`.olft` round trip covers the profile half.
 - No `.gdtf` *writing* (only reading), no wheel/gobo image handling.

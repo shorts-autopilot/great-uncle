@@ -80,22 +80,27 @@ check for CI. A native window (`cargo run -p openlight-desktop --features gui`)
 opens on the empty 12 × 8 canvas: the top bar, control rail and global command
 line stay out while the UI is rebuilt one piece at a time. The canvas draws its
 12 × 8 grid as dotted cell edges, and clicking it opens the themed **Add
-Window** picker at that point: its category tabs list the 17 window kinds, and
+Window** picker at that point: its category tabs list the 18 window kinds, and
 choosing one places that window at the clicked cell and closes the picker. Each
 placed window then draws its pane from the same snapshot the terminal lists
 from — fixture sheet, patch, sequence sheet, the pool views, timecode, playbacks
 and masters, running playbacks, DMX sheet, status, command line and command
 line history. Board keys append to the command line as on the desk, and Please
-or Enter runs the line; faders stay live.
+or Enter runs the line; faders stay live. `Fixture 1 Position 2 0 -3` and
+`Group 1 Position …` place fixtures in metres on a Z-up stage, and the **3D
+Viewer** tile paints them: boxes with numbers, a one-metre floor grid,
+translucent beams and tinted floor pools from the same rendered levels as the
+Fixture Sheet. The wheel dollies along the line of sight, left drag orbits and
+right drag pans, and each window keeps its own session-only camera.
 The layout model behind it — placement, non-overlap, title-bar drag, corner
-resize, close and the 17-window catalogue — is headless-tested. The terminal
+resize, close and the 18-window catalogue — is headless-tested. The terminal
 shell stays the default for headless boxes, and the window build is
 feature-gated so tests and the MSRV job need no display.
 
 ## Quick start
 
 ```bash
-cargo test --workspace            # 636 tests on Linux, no hardware needed
+cargo test --workspace            # 691 tests, no hardware needed
 cargo run -p openlight-console    # interactive console
 cargo run -p openlight-console -- --ui   # full-screen terminal shell
 cargo run -p openlight-desktop --features gui   # native window

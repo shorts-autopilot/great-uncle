@@ -12,12 +12,17 @@
 mod panes;
 mod patch;
 mod picker;
+mod view3d;
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use openlight_app::{App, Snapshot};
-use openlight_desktop::workspace::{GridRect, Window, WindowId, WindowTab, COLUMNS, ROWS};
+use openlight_desktop::view3d::Camera;
+use openlight_desktop::workspace::{
+    GridRect, Window, WindowId, WindowKind, WindowTab, COLUMNS, ROWS,
+};
 use openlight_desktop::Model;
 
 use patch::PatchUi;
@@ -45,6 +50,19 @@ const OK: Color32 = Color32::from_rgb(111, 190, 139);
 /// A snapshot at least every 250 ms even when nothing changed, so the rendered
 /// frame and the status counters stay live.
 const SNAPSHOT_FLOOR: Duration = Duration::from_millis(250);
+/// While a 3D Viewer is open the rig is refreshed this often, so beams follow a
+/// running cue instead of stepping four times a second. A small rig can afford
+/// a full snapshot at that rate; a large one refreshes only its rig between
+/// the normal full snapshots.
+const VIEW3D_SNAPSHOT_FLOOR: Duration = Duration::from_millis(50);
+/// Above this many fixtures a full listing costs too much for 20 fps; only the
+/// rig is rebuilt between full snapshots.
+const VIEW3D_FULL_RIG_LIMIT: usize = 64;
+/// The rig read is O(fixtures): 500 fixtures cost about 5 ms in release and
+/// 4 096 cost about 44 ms. Each block of this many fixtures therefore stretches
+/// both viewer floors, so a huge rig cannot spend the whole UI thread on
+/// snapshots.
+const VIEW3D_LARGE_RIG: usize = 512;
 /// One executor command at most every 33 ms while a fader is dragged.
 const FADER_INTERVAL: Duration = Duration::from_millis(33);
 
@@ -84,6 +102,7 @@ struct Desktop {
     /// One owned copy per repaint; drawing never holds the engine lock.
     snapshot: Snapshot,
     last_snapshot: Instant,
+    last_rig_snapshot: Instant,
     last_fader_send: Instant,
     /// `(executor, 0..=1)`, latest value wins while a drag is throttled.
     pending_fader: Option<(u16, f64)>,
@@ -94,6 +113,9 @@ struct Desktop {
     timecode_at: String,
     /// Event text for the timecode `Add` button, e.g. `Sequence 1 Cue 1`.
     timecode_event: String,
+    /// One camera per open 3D Viewer. Session state, like the layout: it is
+    /// never saved and never sent to the engine.
+    cameras: BTreeMap<WindowId, Camera>,
     /// Focus a command prompt on the next frame.
     focus_command: bool,
     show_add_picker: bool,
@@ -115,12 +137,14 @@ impl Desktop {
             model: Model::new(),
             snapshot,
             last_snapshot: Instant::now(),
+            last_rig_snapshot: Instant::now(),
             last_fader_send: Instant::now(),
             pending_fader: None,
             faders: [100.0; 9],
             grand: 100.0,
             timecode_at: "00:00:00:00".into(),
             timecode_event: String::new(),
+            cameras: BTreeMap::new(),
             focus_command: false,
             show_add_picker: false,
             picker_pos: Pos2::ZERO,
@@ -313,7 +337,7 @@ impl Desktop {
                 let body = ui.available_rect_before_wrap();
                 ui.painter().rect_filled(body, 2, PANE_FILL);
                 ui.push_id(window.id, |ui| {
-                    self.window_body(window.kind, ui);
+                    self.window_body(window.id, window.kind, ui);
                 });
 
                 // The grip is created after the body so it wins hit testing in
@@ -361,6 +385,7 @@ impl Desktop {
         }
         if close {
             self.model.remove_window(window.id);
+            self.cameras.remove(&window.id);
             if self.drag.is_some_and(|drag| drag.id == window.id) {
                 self.drag = None;
             }
@@ -408,17 +433,35 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.keys(ctx);
         // Rebuild when the show changed, and at least every 250 ms so the DMX
-        // sheet and status counters stay live.
+        // sheet and status counters stay live. An open 3D Viewer needs a much
+        // shorter floor so its beams follow playback.
+        let has_viewer = self
+            .model
+            .workspace
+            .windows()
+            .iter()
+            .any(|window| window.kind == WindowKind::ThreeD);
+        let (full_floor, rig_floor) = if has_viewer {
+            viewer_snapshot_floors(self.snapshot.listings.rig.len())
+        } else {
+            (SNAPSHOT_FLOOR, VIEW3D_SNAPSHOT_FLOOR)
+        };
         let dirty = self.model.take_dirty();
         if dirty
             || self.app.revision() != self.snapshot.revision
-            || self.last_snapshot.elapsed() >= SNAPSHOT_FLOOR
+            || self.last_snapshot.elapsed() >= full_floor
         {
             self.snapshot = self.app.snapshot();
             self.last_snapshot = Instant::now();
+            self.last_rig_snapshot = Instant::now();
             if self.pending_fader.is_none() {
                 self.sync_faders();
             }
+        } else if has_viewer && self.last_rig_snapshot.elapsed() >= rig_floor {
+            // A large rig: keep the frame's other panes as they are and refresh
+            // only the stage the viewer paints.
+            self.snapshot.listings.rig = self.app.rig_snapshot();
+            self.last_rig_snapshot = Instant::now();
         }
         self.workspace_panel(ctx);
         self.flush_fader(ctx);
@@ -519,4 +562,63 @@ fn grid_cell(screen: Rect, cell: Vec2, pointer: Pos2) -> Option<(u16, u16)> {
         return None;
     }
     Some((x as u16, y as u16))
+}
+
+/// How often a full snapshot and a rig-only snapshot are due while a 3D Viewer
+/// is open. A small rig takes both at the viewer rate; from the large-rig limit
+/// upward the full snapshot stays at the normal 250 ms and only the rig is
+/// refreshed quickly; each further block of fixtures stretches both floors
+/// because the rig read itself grows with the patch.
+fn viewer_snapshot_floors(rig: usize) -> (Duration, Duration) {
+    if rig <= VIEW3D_FULL_RIG_LIMIT {
+        return (VIEW3D_SNAPSHOT_FLOOR, VIEW3D_SNAPSHOT_FLOOR);
+    }
+    let blocks = rig.div_ceil(VIEW3D_LARGE_RIG).max(1) as u32;
+    (SNAPSHOT_FLOOR * blocks, VIEW3D_SNAPSHOT_FLOOR * blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn millis(duration: Duration) -> u128 {
+        duration.as_millis()
+    }
+
+    #[test]
+    fn the_viewer_refreshes_a_small_rig_at_the_viewer_rate() {
+        assert_eq!(
+            viewer_snapshot_floors(0),
+            (VIEW3D_SNAPSHOT_FLOOR, VIEW3D_SNAPSHOT_FLOOR)
+        );
+        assert_eq!(
+            viewer_snapshot_floors(64),
+            (VIEW3D_SNAPSHOT_FLOOR, VIEW3D_SNAPSHOT_FLOOR)
+        );
+    }
+
+    #[test]
+    fn a_large_rig_keeps_the_full_snapshot_slow_and_stretches_with_the_patch() {
+        assert_eq!(millis(viewer_snapshot_floors(65).0), 250);
+        assert_eq!(millis(viewer_snapshot_floors(65).1), 50);
+        assert_eq!(millis(viewer_snapshot_floors(500).0), 250);
+        assert_eq!(millis(viewer_snapshot_floors(500).1), 50);
+        assert_eq!(millis(viewer_snapshot_floors(1_024).0), 500);
+        assert_eq!(millis(viewer_snapshot_floors(1_024).1), 100);
+        assert_eq!(millis(viewer_snapshot_floors(4_096).0), 2_000);
+        assert_eq!(millis(viewer_snapshot_floors(4_096).1), 400);
+    }
+
+    #[test]
+    fn the_rig_floor_always_leaves_room_for_the_measured_build() {
+        // 44 ms at 4 096 fixtures is the release measurement; the floor is 400.
+        for rig in [64, 65, 500, 1_024, 2_048, 4_096] {
+            let rig_ms = 5.2 / 500.0 * rig as f64;
+            assert!(
+                millis(viewer_snapshot_floors(rig).1) as f64 > rig_ms * 4.0,
+                "{rig} fixtures: {rig_ms:.1} ms build against {:?}",
+                viewer_snapshot_floors(rig).1
+            );
+        }
+    }
 }

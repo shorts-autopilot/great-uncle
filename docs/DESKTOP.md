@@ -21,7 +21,7 @@ dragged by its title bar and resized on the grid, never overlapping. Each
 window also carries a thin outline on the grid cells it claims and a faint
 body fill, so its footprint is visible on the dark canvas. Layout is session
 state: it starts blank on every launch and is not saved into the show or desk.
-The 17 window kinds, their default and minimum sizes, their tab
+The 18 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent.
 
@@ -30,14 +30,35 @@ Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
 `listings.types`, the sequence sheet from
 `listings.playback`,
 the five pool views from `listings.pools`, the timecode viewer from
-`listings.timecode`, Status from `listings.status`, the DMX sheet from
-`frame`, and the master, playback and running views from `desk` and `playing`.
+`listings.timecode`, the 3D Viewer from `listings.rig`, Status from
+`listings.status`, the DMX sheet from `frame`, and the master, playback and
+running views from `desk` and `playing`.
 Board keys append to the command line the way the desk's keys do: `Fixture 1`,
 then `At 50`, then Please (or Enter) runs `Fixture 1 At 50`; Escape clears the
 line. Faders are the one exception — a drag sends one `Executor n At pc` per
 step, because a level has to track the gesture. The Command Line and Command
 Line History panes share the prompt. The snapshot is rebuilt when the revision
 changes and at least every 250 ms, and drawing never holds the engine lock.
+While a 3D Viewer is open on a rig larger than 64 fixtures, the window also
+takes a rig-only snapshot every 50 ms, so a moving beam stays smooth without
+rebuilding the sheets and pools at that rate. The floors stretch with the
+patch — one more block of 250 ms and 50 ms for each 512 fixtures — because the
+rig read itself grows with the fixture count; a 4 096-fixture rig refreshes its
+beams every 400 ms and takes a full snapshot every 2 s.
+
+The 3D Viewer is a normal tile: title bar, close button, title-bar drag and
+corner resize behave like every other window, and its camera belongs to that
+window alone. Its body is a dark stage with a one-metre grid, an origin marker,
+a marker at every fixture position (a full body for the nearest 128) with a
+number on the nearest ones, and translucent beams with elliptical floor pools
+tinted by the fixture's rendered colour and scaled by its dimmer. The wheel
+dollies along the line of sight, a left drag turns the camera in place and a
+right drag pans it so the content follows the pointer. Positions
+are show data (`Fixture 1 Position 2 0 -3`); cameras are session UI state and
+are never saved, journaled or sent as a command. Beam, body and label detail is
+capped for large rigs — the 64 nearest beams and labels, the 128 nearest bodies
+— and the painter draws back to front without a depth buffer, so overlapping
+translucent beams can sort imperfectly.
 
 The Fixture Sheet is read-only and reads each parameter in the attribute's own
 terms: pan and tilt in degrees with 0° in the middle, intensities in percent,
@@ -76,9 +97,10 @@ driver; release packaging enables the feature.
 
 The picker's five tabs and tiles are in the window, but a tile shows only the
 window name; choosing one places that window at the clicked cell. Every one of
-the 17 kinds renders its pane: Fixture Sheet, Sequence Sheet, Playbacks, Pools,
-Presets, Groups, Worlds, Filters, Effects, Timecode Viewer, Command Line,
-Command Line History, DMX Sheet, Masters, Running Playbacks, Patch and Status.
+the 18 kinds renders its pane: 3D Viewer, Fixture Sheet, Sequence Sheet,
+Playbacks, Pools, Presets, Groups, Worlds, Filters, Effects, Timecode Viewer,
+Command Line, Command Line History, DMX Sheet, Masters, Running Playbacks, Patch
+and Status.
 The full
 catalogue — present and deferred — is recorded in
 [`design/25-window-workspace.md`](design/25-window-workspace.md) with the
@@ -191,9 +213,11 @@ here. The next person with a desktop should check those and record the result.
 
 ## Deliberate limits
 
-No 3D visualiser, fixture-position rendering, pixel mapping, drag-and-drop cue
-reordering, wheel/gobo image editors, saved views/layouts, multiple screens,
-quickeys or themes. The window catalogue is limited to views the current
-snapshot can fill. One binary covers Linux, macOS and Windows; there is no
-platform-specific shell. The terminal shell remains the scriptable, headless
+No fixture rotation or arrangement tools, MVR matrix/truss/mesh import, pixel
+mapping, saved cameras, render-quality settings, drag-and-drop cue reordering,
+wheel/gobo image editors, saved views/layouts, multiple screens, quickeys or
+themes. The 3D Viewer is a stage of fixtures and beams, not a previz product:
+it has no selection mode, tool rail, stage presets, Setup or shadow quality.
+The window catalogue is limited to views the current snapshot can fill. One
+binary covers Linux, macOS and Windows; there is no platform-specific shell. The terminal shell remains the scriptable, headless
 front end and the GUI adds no command the console does not accept.

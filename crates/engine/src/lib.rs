@@ -72,7 +72,7 @@ pub use fixture_type::{split_key, Channel, ChannelFunction, FixtureType, Mode, D
 pub use input::InputMixer;
 pub use levels::Levels;
 pub use listing::{
-    Listings, PlaybackRow, PoolRow, SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
+    Listings, PlaybackRow, PoolRow, RigFixture, SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
 };
 pub use output::{
     InputBinding, InputSignal, InputStatus, OutputStatus, RemoteStatus, Runtime, RuntimeConfig,
@@ -81,7 +81,7 @@ pub use output::{
 pub use palette::Palette;
 pub use playback::{Cue, Executor, Playback, Sequence, Target};
 pub use pools::{Filter, Group, World};
-pub use show::{DeskSeed, Fixture, LoadReport, Show, Universe, SHOW_VERSION};
+pub use show::{DeskSeed, Fixture, LoadReport, RigPosition, Show, Universe, SHOW_VERSION};
 pub use timecode::{
     Action as TimecodeAction, Event as TimecodeEvent, Marker as TimecodeMarker, TimecodePlayer,
     TimecodeShow, TimecodeSource, Track as TimecodeTrack,

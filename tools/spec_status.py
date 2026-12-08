@@ -249,9 +249,13 @@ EXTRA = {
     "CX-WORKSPACE-0014": "in-progress",
     "CX-WORKSPACE-0016": "in-progress",
     "CX-WORKSPACE-0017": "in-progress",
-    # 3D visualisation is explicitly outside the design set.
-    "CX-PATCH-0010": "out-of-scope",
-    "CX-PATCH-0011": "out-of-scope",
+    # Item 26 places fixtures in the 3D Viewer from the command line and adds
+    # the window. Live Patch position/rotation editing, the viewer's title
+    # buttons and left tool rail, stage presets and the camera pool are still
+    # deferred; render quality, multiple stages and classes/layers remain
+    # outside the design set.
+    "CX-PATCH-0010": "in-progress",
+    "CX-PATCH-0011": "in-progress",
     "CX-PATCH-0012": "out-of-scope",
     "CX-PATCH-0013": "out-of-scope",
     "CX-PATCH-0014": "out-of-scope",
@@ -479,7 +483,7 @@ CHAPTER_REASONS = {
     "grandma3_quick_manual_onpc_rack-unit": "Vendor hardware manual.",
     "grandma3_quick_manual_i_o_nodes": "Vendor hardware manual.",
     "release_notes": "Vendor release notes; the project keeps its own changelog.",
-    "patch": "3D visualisation, stages, cameras and render quality are outside the design set.",
+    "patch": "Item 26 adds 3D positions and a minimal 3D Viewer; render quality, the camera pool, multiple stages and fixture classes/layers remain outside the design set.",
     "workspace": "Trackpad, gestures, vendor displays and wing bar are hardware.",
     "file_management": "SFTP to a vendor console and its folder layout are outside the independent software scope.",
     "system_information": "Desk lights are hardware.",
@@ -497,7 +501,7 @@ CHAPTER_NOTES = {
     "command_syntax_keywords": "Parser-recognized keywords are in-progress; the rest need a row-by-row audit.",
     "wvm": "Windows/views/menus are item 18.",
     "dmx": "Serial output, input and per-universe merge are built; Ethernet DMX and device-configuration import/export remain out of scope.",
-    "patch": "Item 11 adds patch tools; item 13 adds MVR; 3D rows are out of scope.",
+    "patch": "Item 11 adds patch tools; item 13 adds MVR; item 26 adds 3D positions and a minimal viewer. Live Patch position/rotation editing, viewer tool chrome, stage presets and a camera pool remain deferred.",
     "operate_fixtures": "Selection/programmer exist; Align and MAtricks cells are built. The sheet is partial; a colour picker and a gel library still need designs.",
     "wvm_pool_label": "Pool labels are partial; editing labels needs a command/UI.",
     "group": "Add/remove member editing needs a command.",

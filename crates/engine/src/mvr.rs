@@ -297,6 +297,7 @@ pub fn apply(show: &mut Show, import: Import) -> ImportReport {
             universe: entry.universe,
             address: entry.address,
             home: Default::default(),
+            position: Default::default(),
             invert: Default::default(),
         });
         ranges.push((number, range));
@@ -403,7 +404,7 @@ fn parse_scene(
     }
     if positions > 0 {
         warnings.push(format!(
-            "{positions} position{} ignored: no 3D model",
+            "{positions} MVR placement{} ignored: the import does not read positions yet",
             if positions == 1 { "" } else { "s" }
         ));
     }
@@ -579,7 +580,7 @@ mod tests {
         assert!(report
             .warnings
             .iter()
-            .any(|warning| warning.contains("positions ignored")));
+            .any(|warning| warning.contains("placement") && warning.contains("ignored")));
         assert_eq!(show.fixture_types.len(), 1);
         assert_eq!(show.fixtures.len(), 2);
         assert_eq!(show.fixtures[0].number, 1);

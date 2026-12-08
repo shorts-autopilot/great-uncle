@@ -782,8 +782,8 @@ Scope reasons and chapter dispositions: [`docs/COMPLETENESS.md`](../docs/COMPLET
 | `CX-PATCH-0007` | DMX Sheet | 3 | 1 | in-progress |
 | `CX-PATCH-0008` | DMX Universes | 2 | 1 | in-progress |
 | `CX-PATCH-0009` | Remove Fixtures from the Show | 1 | 1 | implemented |
-| `CX-PATCH-0010` | Position Fixtures in the 3D Space | 5 | 1 | out-of-scope |
-| `CX-PATCH-0011` | 3D Viewer | 10 | 1 | out-of-scope |
+| `CX-PATCH-0010` | Position Fixtures in the 3D Space | 5 | 1 | in-progress |
+| `CX-PATCH-0011` | 3D Viewer | 10 | 1 | in-progress |
 | `CX-PATCH-0012` | Render Quality | 1 | 1 | out-of-scope |
 | `CX-PATCH-0013` | Camera Pool | 1 | 1 | out-of-scope |
 | `CX-PATCH-0014` | Stages in grandMA3 | 2 | 1 | out-of-scope |
