@@ -160,6 +160,12 @@ desktop library. It has no egui or engine dependency.
 - Screen right is `forward × +Z`; screen up is `right × forward`.
 - Perspective projection uses a 45° vertical field of view and the viewport
   aspect. Depth is the camera-space distance along forward.
+- A `Viewport` is the pane's own rectangle on screen: the top-left corner and
+  the size. Projection centres on that rectangle, so a small tile shows the
+  same picture as a large one, scaled and centred on itself rather than on the
+  screen; a window that fills the workspace is only the largest case. Pan
+  reads the rectangle's height, and a right drag that begins inside it keeps
+  panning when the pointer crosses its edge.
 - Points at or behind the 0.05 m near plane are invisible. Segments are clipped
   to the near plane. Polygons are clipped with one Sutherland–Hodgman pass, so
   a beam that crosses the camera plane still draws its visible part.
@@ -265,9 +271,13 @@ owned vector.
 - **listing** — one stage feeds sheet and rig; pan and tilt are centred; a
   missing dimmer is full; RGB, CMY and wheel colours tint; zoom falls back to
   20°.
-- **camera** — projection centre and axis signs; near-plane clipping of points,
-  segments and polygons, including that a vertex clipped at the plane still
-  draws; dolly forward-only; pan follows the pointer and never
+- **camera** — projection centre and axis signs; the viewport origin, so the
+  same stage lands in the centre of a tile wherever the tile sits and a
+  smaller pane shows it scaled down; pan scale following the pane height; the
+  paint path run against a real egui context, where every small shape must
+  land inside an off-origin tile;
+  near-plane clipping of points, segments and polygons, including that a
+  vertex clipped at the plane still draws; dolly forward-only; pan follows the pointer and never
   turns; orbit clamps and never translates; two cameras stay independent.
 - **geometry** — beam direction at centre and with pan/tilt; floor distance and
   radius; no beam at floor level; no pool for an upward beam; elliptical pool.

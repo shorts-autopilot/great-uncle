@@ -160,6 +160,12 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Fixed
 
+- The 3D Viewer inside a tile. Projection started at the screen's top-left
+  corner instead of the window's, so a window that did not fill the workspace
+  drew the stage outside its own body and turned about a centre away from the
+  tile. Projection and the orbit centre now follow the pane's rectangle; pan
+  scale already used its height, and a right drag that begins in the tile now
+  keeps panning when the pointer leaves it.
 - Saving over an existing show on Windows. `store::write_atomic` now replaces
   the target explicitly, because Windows refuses to rename onto an existing
   file; every save over an existing document failed there before.

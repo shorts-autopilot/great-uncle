@@ -107,16 +107,29 @@ impl Mul<f64> for Vec3 {
     }
 }
 
-/// A painter's rectangle, in points.
+/// A pane's rectangle on screen, in points: where its top-left corner sits and
+/// how large it is. Projection is relative to this rectangle, so a small tile
+/// shows the same picture as a large window, scaled down and centred in the
+/// tile. Gestures use the same rectangle: the orbit centre and the pan scale
+/// follow the tile, not the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
+    /// Screen x of the pane's left edge.
+    pub x: f32,
+    /// Screen y of the pane's top edge.
+    pub y: f32,
     pub width: f32,
     pub height: f32,
 }
 
 impl Viewport {
-    pub fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
+    pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     fn aspect(self) -> f64 {
@@ -130,8 +143,9 @@ impl Viewport {
     }
 }
 
-/// A projected point. `depth` is the camera-space distance along the line of
-/// sight; it is used to sort primitives and scale markers.
+/// A projected point, in screen points: the pane rectangle's space, origin
+/// included. `depth` is the camera-space distance along the line of sight; it
+/// is used to sort primitives and scale markers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenPoint {
     pub x: f32,
@@ -249,9 +263,12 @@ impl Camera {
         let tan = (FOV_DEGREES.to_radians() / 2.0).tan();
         let x = relative.dot(self.right()) / (depth * tan * viewport.aspect());
         let y = relative.dot(self.up()) / (depth * tan);
+        // The centre of the pane, in screen points, then the projected offset.
+        let centre_x = f64::from(viewport.x) + f64::from(viewport.width) * 0.5;
+        let centre_y = f64::from(viewport.y) + f64::from(viewport.height) * 0.5;
         Some(ScreenPoint {
-            x: viewport.width * 0.5 + (x * 0.5 * f64::from(viewport.width)) as f32,
-            y: viewport.height * 0.5 - (y * 0.5 * f64::from(viewport.height)) as f32,
+            x: (centre_x + x * 0.5 * f64::from(viewport.width)) as f32,
+            y: (centre_y - y * 0.5 * f64::from(viewport.height)) as f32,
             depth,
         })
     }
@@ -435,7 +452,7 @@ mod tests {
     }
 
     fn viewport() -> Viewport {
-        Viewport::new(1000.0, 800.0)
+        Viewport::new(0.0, 0.0, 1000.0, 800.0)
     }
 
     #[test]
@@ -607,7 +624,7 @@ mod tests {
     #[test]
     fn the_default_camera_frames_a_rig_at_trim_height() {
         let camera = Camera::default();
-        let viewport = Viewport::new(960.0, 675.0);
+        let viewport = Viewport::new(0.0, 0.0, 960.0, 675.0);
         for height in [0.0, 2.5, 5.0, 7.0] {
             let point = camera
                 .project(Vec3::new(0.0, 0.0, height), viewport)
@@ -621,6 +638,66 @@ mod tests {
             );
             assert!(point.x > 0.0 && point.x < viewport.width);
         }
+    }
+
+    #[test]
+    fn projection_is_relative_to_the_pane_and_not_the_screen() {
+        let camera = Camera::new(Vec3::new(0.0, -10.0, 0.0), 0.0, 0.0);
+        let local = Viewport::new(0.0, 0.0, 400.0, 300.0);
+        let tile = Viewport::new(640.0, 130.0, 400.0, 300.0);
+
+        let centre = camera.project(Vec3::ZERO, local).unwrap();
+        close(f64::from(centre.x), 200.0);
+        close(f64::from(centre.y), 150.0);
+
+        // The tile centre is its centre on screen, not the screen's centre.
+        let tile_centre = camera.project(Vec3::ZERO, tile).unwrap();
+        close(f64::from(tile_centre.x), 840.0);
+        close(f64::from(tile_centre.y), 280.0);
+
+        // Moving the pane moves every point by the same offset and changes
+        // nothing else, so the picture is the same, only placed elsewhere.
+        let corner = Vec3::new(1.0, 0.0, 1.0);
+        let local_corner = camera.project(corner, local).unwrap();
+        let tile_corner = camera.project(corner, tile).unwrap();
+        close(f64::from(tile_corner.x - local_corner.x), 640.0);
+        close(f64::from(tile_corner.y - local_corner.y), 130.0);
+        close(tile_corner.depth, local_corner.depth);
+    }
+
+    #[test]
+    fn a_smaller_pane_shows_the_same_picture_scaled_down() {
+        let camera = Camera::new(Vec3::new(0.0, -10.0, 0.0), 0.0, 0.0);
+        let large = Viewport::new(0.0, 0.0, 800.0, 600.0);
+        let small = Viewport::new(0.0, 0.0, 400.0, 300.0);
+        let point = Vec3::new(1.0, 0.0, 1.0);
+
+        let large_point = camera.project(point, large).unwrap();
+        let small_point = camera.project(point, small).unwrap();
+        close(
+            f64::from(small_point.x - 200.0),
+            f64::from(large_point.x - 400.0) * 0.5,
+        );
+        close(
+            f64::from(small_point.y - 150.0),
+            f64::from(large_point.y - 300.0) * 0.5,
+        );
+    }
+
+    #[test]
+    fn pan_scale_follows_the_pane_height() {
+        let tall = Viewport::new(0.0, 0.0, 400.0, 800.0);
+        let short = Viewport::new(0.0, 0.0, 400.0, 200.0);
+        let mut tall_camera = Camera::new(Vec3::new(0.0, -10.0, 0.0), 0.0, 0.0);
+        let mut short_camera = tall_camera;
+
+        let start = tall_camera.position;
+        tall_camera.pan(10.0, 0.0, tall);
+        short_camera.pan(10.0, 0.0, short);
+        let tall_moved = (tall_camera.position - start).length();
+        let short_moved = (short_camera.position - start).length();
+        assert!(tall_moved > 0.0);
+        close(short_moved, tall_moved * 4.0);
     }
 
     #[test]

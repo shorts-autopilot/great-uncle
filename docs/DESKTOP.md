@@ -51,9 +51,11 @@ corner resize behave like every other window, and its camera belongs to that
 window alone. Its body is a dark stage with a one-metre grid, an origin marker,
 a marker at every fixture position (a full body for the nearest 128) with a
 number on the nearest ones, and translucent beams with elliptical floor pools
-tinted by the fixture's rendered colour and scaled by its dimmer. The wheel
-dollies along the line of sight, a left drag turns the camera in place and a
-right drag pans it so the content follows the pointer. Positions
+tinted by the fixture's rendered colour and scaled by its dimmer. The stage is
+projected into the window's own body, so a small tile shows the same picture
+as a large one, scaled and centred on the tile. The wheel dollies along the
+line of sight, a left drag turns the camera in place and a right drag pans it
+so the content follows the pointer. Positions
 are show data (`Fixture 1 Position 2 0 -3`); cameras are session UI state and
 are never saved, journaled or sent as a command. Beam, body and label detail is
 capped for large rigs — the 64 nearest beams and labels, the 128 nearest bodies

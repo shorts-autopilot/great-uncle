@@ -6,7 +6,7 @@
 //! engine lock is never touched: every value comes from the owned snapshot.
 
 use eframe::egui::{
-    pos2, vec2, Align2, Color32, FontId, Painter, PointerButton, Sense, Shape, Stroke, Ui,
+    pos2, vec2, Align2, Color32, FontId, Painter, PointerButton, Rect, Sense, Shape, Stroke, Ui,
 };
 use openlight_app::{Rgb, RigFixture, RigPosition};
 use openlight_desktop::view3d::{
@@ -58,7 +58,7 @@ impl Desktop {
         if rect.width() < 2.0 || rect.height() < 2.0 {
             return;
         }
-        let viewport = Viewport::new(rect.width(), rect.height());
+        let viewport = viewport_for(rect);
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let mut camera = *self.cameras.entry(id).or_default();
 
@@ -72,7 +72,11 @@ impl Desktop {
         } else {
             // A right drag pans. Reading the secondary button directly keeps
             // the gesture working even where egui reserves the drag for a
-            // context menu.
+            // context menu. The press has to have begun on this pane, so a
+            // right drag that started on another window never pans the stage
+            // as it passes over. Once the drag has started here it keeps
+            // panning while the pointer leaves, so a small tile does not stop
+            // halfway through a drag at its own edge.
             let (secondary, delta, press_origin) = ui.input(|input| {
                 (
                     input.pointer.secondary_down(),
@@ -80,118 +84,136 @@ impl Desktop {
                     input.pointer.press_origin(),
                 )
             });
-            // The press has to have begun on this pane: a right drag that
-            // started on another window must not pan the stage as it passes
-            // over.
-            if response.hovered()
-                && secondary
-                && press_origin.is_some_and(|origin| rect.contains(origin))
-                && (delta.x != 0.0 || delta.y != 0.0)
-            {
+            // The press also has to reach this pane's own layer: a floating
+            // picker over the tile is another layer, so a right drag on it
+            // does not pan the stage behind it.
+            let owns_press = press_origin.is_some_and(|origin| {
+                rect.contains(origin) && ui.ctx().layer_id_at(origin) == Some(ui.layer_id())
+            });
+            if secondary && owns_press && (delta.x != 0.0 || delta.y != 0.0) {
                 camera.pan(f64::from(delta.x), f64::from(delta.y), viewport);
             }
         }
         self.cameras.insert(id, camera);
 
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, STAGE_BACKGROUND);
-        paint_ground(&painter, camera, viewport);
-        paint_origin(&painter, camera, viewport);
+        paint_stage(&painter, rect, &self.snapshot.listings.rig, camera);
+    }
+}
 
-        let rig = &self.snapshot.listings.rig;
-        if rig.is_empty() {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "No fixtures patched.",
-                FontId::monospace(13.0),
-                MUTED,
-            );
-            return;
-        }
+/// Paint one viewer tile: the floor, the rig and the beams, all inside `rect`.
+/// The pane's rectangle is the only size and place input, so a tile of any size
+/// draws the same stage into itself. Free of egui state and of the desktop, so
+/// a test can run it against a plain context.
+fn paint_stage(painter: &Painter, rect: Rect, rig: &[RigFixture], camera: Camera) {
+    let viewport = viewport_for(rect);
+    painter.rect_filled(rect, 0.0, STAGE_BACKGROUND);
+    paint_ground(painter, camera, viewport);
+    paint_origin(painter, camera, viewport);
 
-        // Nearest first: the caps below need that order. Bodies paint far to
-        // near, then beams, then the floor pools, then markers and numbers.
-        let mut ordered: Vec<(f64, &openlight_app::RigFixture)> = rig
-            .iter()
-            .filter_map(|fixture| {
-                let depth = camera.depth(stage_point(fixture.position));
-                (depth > NEAR_PLANE).then_some((depth, fixture))
+    if rig.is_empty() {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No fixtures patched.",
+            FontId::monospace(13.0),
+            MUTED,
+        );
+        return;
+    }
+
+    // Nearest first: the caps below need that order. Bodies paint far to
+    // near, then beams, then the floor pools, then markers and numbers.
+    let mut ordered: Vec<(f64, &RigFixture)> = rig
+        .iter()
+        .filter_map(|fixture| {
+            let depth = camera.depth(stage_point(fixture.position));
+            (depth > NEAR_PLANE).then_some((depth, fixture))
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let bodies = ordered.len().min(MAX_BODIES);
+    for (_, fixture) in ordered[..bodies].iter().rev() {
+        paint_fixture_body(painter, camera, viewport, fixture);
+    }
+
+    let mut beams: Vec<BeamDraw> = beam_candidates(&ordered, MAX_BEAMS)
+        .into_iter()
+        .filter_map(|(depth, fixture)| {
+            let apex = stage_point(fixture.position);
+            let geometry = beam_geometry(
+                apex,
+                fixture.pan_degrees,
+                fixture.tilt_degrees,
+                fixture.beam_degrees,
+            )?;
+            let segments = if rig.len() > MAX_BEAMS { 8 } else { 16 };
+            Some(BeamDraw {
+                depth,
+                apex,
+                ring: geometry.ring(apex, segments),
+                color: fixture.color,
+                dimmer: fixture.dimmer,
+                pool: geometry.floor_pool(24),
             })
-            .collect();
-        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        })
+        .collect();
+    beams.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
-        let bodies = ordered.len().min(MAX_BODIES);
-        for (_, fixture) in ordered[..bodies].iter().rev() {
-            paint_fixture_body(&painter, camera, viewport, fixture);
-        }
+    for beam in &beams {
+        paint_beam(
+            painter,
+            camera,
+            viewport,
+            beam.apex,
+            &beam.ring,
+            beam.color,
+            beam.dimmer,
+        );
+    }
 
-        let mut beams: Vec<BeamDraw> = beam_candidates(&ordered, MAX_BEAMS)
-            .into_iter()
-            .filter_map(|(depth, fixture)| {
-                let apex = stage_point(fixture.position);
-                let geometry = beam_geometry(
-                    apex,
-                    fixture.pan_degrees,
-                    fixture.tilt_degrees,
-                    fixture.beam_degrees,
-                )?;
-                let segments = if rig.len() > MAX_BEAMS { 8 } else { 16 };
-                Some(BeamDraw {
-                    depth,
-                    apex,
-                    ring: geometry.ring(apex, segments),
-                    color: fixture.color,
-                    dimmer: fixture.dimmer,
-                    pool: geometry.floor_pool(24),
-                })
-            })
-            .collect();
-        beams.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-
-        for beam in &beams {
-            paint_beam(
-                &painter,
-                camera,
-                viewport,
-                beam.apex,
-                &beam.ring,
-                beam.color,
-                beam.dimmer,
+    // Pools sit under the beams and are painted after them so the floor
+    // footprint stays readable where a cone overlaps it.
+    for beam in &beams {
+        if let Some(pool) = &beam.pool {
+            paint_polygon(
+                painter,
+                &camera.project_polygon(pool, viewport),
+                beam_colour(beam.color, beam.dimmer, 128),
+                Stroke::NONE,
             );
         }
+    }
 
-        // Pools sit under the beams and are painted after them so the floor
-        // footprint stays readable where a cone overlaps it.
-        for beam in &beams {
-            if let Some(pool) = &beam.pool {
-                paint_polygon(
-                    &painter,
-                    &camera.project_polygon(pool, viewport),
-                    beam_colour(beam.color, beam.dimmer, 128),
-                    Stroke::NONE,
-                );
-            }
+    for (index, (_, fixture)) in ordered.iter().enumerate() {
+        let Some(point) = camera.project(stage_point(fixture.position), viewport) else {
+            continue;
+        };
+        let marker = if fixture.error.is_some() {
+            MUTED
+        } else {
+            fixture_colour(fixture.color)
+        };
+        if index >= bodies {
+            painter.circle_filled(pos2(point.x, point.y), 2.5, marker);
+        } else {
+            painter.circle_filled(pos2(point.x, point.y), 3.0, FIXTURE_MARKER);
         }
+        if index < MAX_LABELS {
+            paint_label(painter, point, fixture.number);
+        }
+    }
+}
 
-        for (index, (_, fixture)) in ordered.iter().enumerate() {
-            let Some(point) = camera.project(stage_point(fixture.position), viewport) else {
-                continue;
-            };
-            let marker = if fixture.error.is_some() {
-                MUTED
-            } else {
-                fixture_colour(fixture.color)
-            };
-            if index >= bodies {
-                painter.circle_filled(pos2(point.x, point.y), 2.5, marker);
-            } else {
-                painter.circle_filled(pos2(point.x, point.y), 3.0, FIXTURE_MARKER);
-            }
-            if index < MAX_LABELS {
-                paint_label(&painter, point, fixture.number);
-            }
-        }
+/// The projection rectangle of a pane: the same place and size egui gives the
+/// painting, so the stage fills the tile from its own top-left corner.
+fn viewport_for(rect: Rect) -> Viewport {
+    Viewport {
+        x: rect.min.x,
+        y: rect.min.y,
+        width: rect.width(),
+        height: rect.height(),
     }
 }
 
@@ -406,6 +428,72 @@ mod tests {
             beam_degrees: 20.0,
             error: None,
         }
+    }
+
+    #[test]
+    fn a_tile_paints_its_stage_inside_itself() {
+        let rect = Rect::from_min_size(pos2(640.0, 130.0), vec2(400.0, 300.0));
+        let rig = [fixture(1, 4.0, 1.0)];
+        let ctx = eframe::egui::Context::default();
+        let output = ctx.run(
+            eframe::egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                let painter = ctx.layer_painter(eframe::egui::LayerId::background());
+                paint_stage(&painter, rect, &rig, Camera::default());
+            },
+        );
+
+        let fill = output
+            .shapes
+            .first()
+            .expect("the stage must paint at least its background");
+        assert_eq!(
+            fill.shape.visual_bounding_rect(),
+            rect,
+            "the background is the tile, not the screen"
+        );
+
+        // A body face or a label is small. One of them must land inside the
+        // tile; the old screen-space projection put them all near (0, 0).
+        let inside = output.shapes.iter().any(|clipped| {
+            let bounds = clipped.shape.visual_bounding_rect();
+            bounds.area() < rect.area() * 0.5 && rect.contains_rect(bounds)
+        });
+        assert!(inside, "no part of the rig landed inside the tile");
+    }
+
+    #[test]
+    fn a_press_on_a_pane_reaches_the_panes_own_layer() {
+        let ctx = eframe::egui::Context::default();
+        let mut seen = None;
+        let _ = ctx.run(eframe::egui::RawInput::default(), |ctx| {
+            eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(300.0, 200.0));
+                let _ = ui.allocate_rect(rect, Sense::hover());
+                seen = Some((ui.layer_id(), ctx.layer_id_at(rect.center())));
+            });
+        });
+        let (own, hit) = seen.expect("the panel must run");
+        assert_eq!(
+            hit,
+            Some(own),
+            "a right-drag gesture inside the pane must pass the layer check"
+        );
+    }
+
+    #[test]
+    fn the_viewport_is_the_pane_rect() {
+        let rect = Rect::from_min_size(pos2(640.0, 130.0), vec2(400.0, 300.0));
+        let viewport = viewport_for(rect);
+        assert_eq!(viewport, Viewport::new(640.0, 130.0, 400.0, 300.0));
+
+        let camera = Camera::new(Vec3::new(0.0, -10.0, 0.0), 0.0, 0.0);
+        let centre = camera.project(Vec3::ZERO, viewport).unwrap();
+        assert!((centre.x - rect.center().x).abs() < 1e-3);
+        assert!((centre.y - rect.center().y).abs() < 1e-3);
     }
 
     #[test]
