@@ -53,6 +53,7 @@ impl GridRect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WindowKind {
     ThreeD,
+    EncoderBar,
     FixtureSheet,
     SequenceSheet,
     Playbacks,
@@ -74,12 +75,13 @@ pub enum WindowKind {
 
 impl WindowKind {
     /// Alphabetical, like the manual's All tab.
-    pub const ALL: [WindowKind; 18] = [
+    pub const ALL: [WindowKind; 19] = [
         WindowKind::ThreeD,
         WindowKind::CommandLine,
         WindowKind::CommandLineHistory,
         WindowKind::DmxSheet,
         WindowKind::Effects,
+        WindowKind::EncoderBar,
         WindowKind::Filters,
         WindowKind::FixtureSheet,
         WindowKind::Groups,
@@ -98,6 +100,7 @@ impl WindowKind {
     pub fn title(self) -> &'static str {
         match self {
             WindowKind::ThreeD => "3D Viewer",
+            WindowKind::EncoderBar => "Encoder Bar",
             WindowKind::FixtureSheet => "Fixture Sheet",
             WindowKind::SequenceSheet => "Sequence Sheet",
             WindowKind::Playbacks => "Playbacks",
@@ -121,6 +124,7 @@ impl WindowKind {
     pub fn description(self) -> &'static str {
         match self {
             WindowKind::ThreeD => "The rig on a lit stage, seen from any angle",
+            WindowKind::EncoderBar => "Four encoder wheels for the selected fixtures",
             WindowKind::FixtureSheet => "Every fixture's current parameter values",
             WindowKind::SequenceSheet => "Cues, triggers, timings and values",
             WindowKind::Playbacks => "Nine executor faders and the grand master",
@@ -145,6 +149,7 @@ impl WindowKind {
     pub fn default_size(self) -> (u16, u16) {
         match self {
             WindowKind::ThreeD => (8, 6),
+            WindowKind::EncoderBar => (8, 3),
             WindowKind::FixtureSheet => (8, 5),
             WindowKind::SequenceSheet => (8, 5),
             WindowKind::Playbacks => (5, 4),
@@ -169,6 +174,7 @@ impl WindowKind {
     pub fn min_size(self) -> (u16, u16) {
         match self {
             WindowKind::ThreeD | WindowKind::FixtureSheet | WindowKind::SequenceSheet => (4, 3),
+            WindowKind::EncoderBar => (6, 2),
             WindowKind::Pools | WindowKind::Timecode | WindowKind::DmxSheet => (3, 3),
             WindowKind::CommandLine
             | WindowKind::CommandLineHistory
@@ -214,6 +220,7 @@ impl WindowTab {
     pub fn kinds(self) -> &'static [WindowKind] {
         const COMMON: &[WindowKind] = &[
             WindowKind::ThreeD,
+            WindowKind::EncoderBar,
             WindowKind::FixtureSheet,
             WindowKind::SequenceSheet,
             WindowKind::Playbacks,
@@ -238,6 +245,7 @@ impl WindowTab {
         ];
         const TOOLS: &[WindowKind] = &[
             WindowKind::ThreeD,
+            WindowKind::EncoderBar,
             WindowKind::Patch,
             WindowKind::Status,
             WindowKind::CommandLine,
@@ -549,14 +557,29 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_eighteen_kinds_and_opens_with_the_3d_viewer() {
-        assert_eq!(WindowKind::ALL.len(), 18);
+    fn the_catalogue_has_nineteen_kinds_and_opens_with_the_3d_viewer() {
+        assert_eq!(WindowKind::ALL.len(), 19);
         assert_eq!(WindowKind::ALL[0], WindowKind::ThreeD);
         assert_eq!(WindowKind::ThreeD.title(), "3D Viewer");
         assert_eq!(WindowKind::ThreeD.default_size(), (8, 6));
         assert_eq!(WindowKind::ThreeD.min_size(), (4, 3));
         assert!(WindowTab::Common.kinds().contains(&WindowKind::ThreeD));
         assert!(WindowTab::Tools.kinds().contains(&WindowKind::ThreeD));
+    }
+
+    #[test]
+    fn the_encoder_bar_is_a_landscape_window_in_common_and_tools() {
+        assert_eq!(WindowKind::EncoderBar.title(), "Encoder Bar");
+        let (width, height) = WindowKind::EncoderBar.default_size();
+        assert!(width > height, "the default encoder bar is landscape");
+        assert_eq!((width, height), (8, 3));
+        assert_eq!(WindowKind::EncoderBar.min_size(), (6, 2));
+        assert!(WindowTab::Common.kinds().contains(&WindowKind::EncoderBar));
+        assert!(WindowTab::Tools.kinds().contains(&WindowKind::EncoderBar));
+        let titles: Vec<&str> = WindowKind::ALL.iter().map(|kind| kind.title()).collect();
+        let mut sorted = titles.clone();
+        sorted.sort_unstable();
+        assert_eq!(titles, sorted, "the All tab stays alphabetical");
     }
 
     #[test]

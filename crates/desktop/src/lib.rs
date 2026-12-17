@@ -5,10 +5,12 @@
 //! `App::execute`. The window is a drawing of `openlight_app::Snapshot` plus
 //! this model.
 
+pub mod encoder;
 pub mod model;
 pub mod patch;
 pub mod view3d;
 pub mod workspace;
 
+pub use encoder::{EncoderParameter, EncoderTab, ENCODER_COUNT};
 pub use model::{CommandHistory, Model};
 pub use workspace::{GridRect, Window, WindowId, WindowKind, WindowTab, Workspace, COLUMNS, ROWS};

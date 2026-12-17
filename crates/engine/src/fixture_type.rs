@@ -355,6 +355,12 @@ impl Channel {
         (self.raw16_from_level(level) >> 8) as u8
     }
 
+    /// Whether the channel is a list of named sets rather than one continuous
+    /// band: two or more functions, all with a name.
+    pub fn is_discrete(&self) -> bool {
+        self.functions.len() >= 2 && !self.functions.iter().any(|f| f.name.trim().is_empty())
+    }
+
     /// The named set a rendered level falls in, for a channel that is a list
     /// of discrete sets rather than one continuous band.
     ///
@@ -362,7 +368,7 @@ impl Channel {
     /// continuous band split across functions is treated the same way. Only a
     /// channel of two or more named functions reads as a set.
     pub fn discrete_set_at(&self, level: f64) -> Option<&ChannelFunction> {
-        if self.functions.len() < 2 || self.functions.iter().any(|f| f.name.trim().is_empty()) {
+        if !self.is_discrete() {
             return None;
         }
         // Match the coarse byte the renderer actually sends, so the sheet and

@@ -3,7 +3,7 @@
 **Rank** 9 (follow-up) · **Order** 25 · **Size** L · **No format change** · **Depends on** 18 (desktop GUI), 24 (file menu)
 
 **State** built, then deliberately stripped back to the canvas. The workspace
-model, the 18-window catalogue and the command-only model are tested; the
+model, the 19-window catalogue and the command-only model are tested; the
 surrounding UI is being rebuilt one piece at a time on the operator's direction.
 Nothing in this document prescribes the next UI piece.
 
@@ -79,9 +79,9 @@ pub struct GridRect {
 }
 
 pub enum WindowKind {
-    ThreeD, FixtureSheet, SequenceSheet, Playbacks, Pools, Presets, Groups,
-    Worlds, Filters, Effects, Timecode, CommandLineHistory, DmxSheet, Masters,
-    RunningPlaybacks, Patch, Status,
+    ThreeD, EncoderBar, FixtureSheet, SequenceSheet, Playbacks, Pools, Presets,
+    Groups, Worlds, Filters, Effects, Timecode, CommandLine, CommandLineHistory,
+    DmxSheet, Masters, RunningPlaybacks, Patch, Status,
 }
 
 pub struct Window {
@@ -125,6 +125,7 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | Window | Intended source | Intended actions |
 |---|---|---|
 | **3D Viewer** | `Listings.rig` | Read-only stage; wheel dolly, left-drag orbit, right-drag pan |
+| **Encoder Bar** | `Listings.sheet_table`, `DeskView.selection` | Eight feature tabs over four encoder boxes; scroll or drag an active wheel to send `At <attribute> <percent>` |
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` | Select sequence, Go |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
@@ -155,13 +156,13 @@ are deliberately deferred until their data or surface exists.
 
 | Category | Present in this build | Deferred, with what is missing |
 |---|---|---|
-| **Common** | 3D Viewer, Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
+| **Common** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
 | **Data Pools** | Groups, Worlds and Filters as filtered pool windows; Sequences through Sequence Sheet; Timecodes through Timecode Viewer; Effects through the existing effect pool | Bitmaps, Executor Configurations, Generators, Layouts, Macros, MAtricks, Pages, Plugins, Quickeys, Shapes, Timers — each needs its chapter's data model |
 | **Presets** | One generic Presets window over the existing palette pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, Video — this engine has one palette pool, not the feature-group and media pools |
 | **Pools** | The five live pool kinds: palette, group, world, filter and effect | Show data: Appearances, Data Pools, Gels, Scribbles, Tags, Timecode Slots, Universes, Users. Media: Gobos, Images, Meshes, Sounds, Symbols, Videos. User profile: Cameras, Encoder Bars, Render Qualities, Views — all need resource/media stores or a user profile |
-| **Tools** | 3D Viewer, Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, layout/media or RDM state |
-| **More** | Playbacks (the desk's fader surface), Masters, Running Playbacks and Command Line History | Bars: Align Bar, command wing Bar, Encoder Bar, Selection Bar, Step Bar. Playback: Custom Master Section, Xkeys. Info and system: Help, Info, Message Center, Oops, System Info, System Monitor, Trackpad — need bar surfaces, a custom-master editor, help/system data or the message/overlay model |
-| **All** | The 18 supported windows, sorted alphabetically like the manual | The union of every deferred name above |
+| **Tools** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, layout/media or RDM state |
+| **More** | Playbacks (the desk's fader surface), Masters, Running Playbacks and Command Line History | Bars: Align Bar, command wing Bar, Selection Bar, Step Bar. Playback: Custom Master Section, Xkeys. Info and system: Help, Info, Message Center, Oops, System Info, System Monitor, Trackpad — need bar surfaces, a custom-master editor, help/system data or the message/overlay model |
+| **All** | The 19 supported windows, sorted alphabetically like the manual | The union of every deferred name above |
 
 The original picker's five tabs are a smaller adaptation of the manual's seven:
 Command Line History also appears on **Tools**, and Playbacks/Masters appear on
@@ -223,6 +224,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Running Playbacks | `playing`, with target, cue, progress and state |
 | Status | `listings.status`, the same lines the `Status` command prints |
 | 3D Viewer | `listings.rig`: floor, grid, fixture bodies, beams and floor pools, with a camera per window |
+| Encoder Bar | `listings.sheet_table` and `desk.selection`: eight feature tabs over four encoder boxes with virtual wheels, with the tab, drag and scroll state per window |
 
 The Fixture Sheet reads each cell in the attribute's own terms — degrees for
 position, percent for intensity, the set name for a wheel — and keeps its
@@ -258,7 +260,7 @@ new fixtures appear in the table through the same command path as the terminal.
 Invert flags are show data. Show format v15 added the per-fixture `invert`
 block, and v16 adds the per-fixture `position`; older documents load with every
 flag off and every fixture at the origin. The DMX flags flip the rendered Pan
-and Tilt bytes; the encoder flags are stored for a future encoder surface.
+and Tilt bytes; the encoder flags are stored for encoder surfaces and are not applied by the Encoder Bar yet.
 
 ### The command builder
 
@@ -342,6 +344,10 @@ the input when the rebuild reaches it; there is no second execution path.
 8. Added the 18th kind, **3D Viewer**, with per-window cameras and a live stage
    built from `Listings.rig`; design 26 owns the format, camera and display
    details.
+9. Added the 19th kind, **Encoder Bar**, with eight feature tabs and four
+   encoder display boxes; each step sends an existing `At` command through the
+   model. The sheet listing carries the unmastered base value and a discrete
+   channel's sets; design 27 owns the bar's model, gestures and boundaries.
 
 ## Tests
 
@@ -357,9 +363,10 @@ the input when the rebuild reaches it; there is no second execution path.
   renumber the others.
 - **Clear** — removing all windows returns to the empty-screen state without
   touching the model input or engine revision.
-- **Catalogue** — all 18 `WindowKind`s appear in `All`, no kind is duplicated in
-  a tab, every default size fits the grid and its minimum, and `3D Viewer` is
-  first alphabetically and in Common and Tools.
+- **Catalogue** — all 19 `WindowKind`s appear in `All`, no kind is duplicated in
+  a tab, every default size fits the grid and its minimum, `3D Viewer` is
+  first alphabetically and in Common and Tools, and `Encoder Bar` defaults to a
+  landscape 8 × 3 rectangle with a 6 × 2 minimum in Common and Tools.
 - **History** — a successful command and a failed command each append one
   entry; the last entry records the error flag and message.
 - **Existing widget tests** — pool commands, fader commands, cue commands and

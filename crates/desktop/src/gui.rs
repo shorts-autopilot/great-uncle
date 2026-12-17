@@ -9,6 +9,7 @@
 //! the catalogue. Every control still becomes command text through [`Model`],
 //! so no pane can mutate the show directly.
 
+mod encoder;
 mod panes;
 mod patch;
 mod picker;
@@ -25,6 +26,7 @@ use openlight_desktop::workspace::{
 };
 use openlight_desktop::Model;
 
+use encoder::EncoderBarState;
 use patch::PatchUi;
 
 use eframe::egui::{
@@ -116,6 +118,9 @@ struct Desktop {
     /// One camera per open 3D Viewer. Session state, like the layout: it is
     /// never saved and never sent to the engine.
     cameras: BTreeMap<WindowId, Camera>,
+    /// Active tab and wheel gesture state per open Encoder Bar. Session state,
+    /// like the cameras: never saved and never sent to the engine.
+    encoders: BTreeMap<WindowId, EncoderBarState>,
     /// Focus a command prompt on the next frame.
     focus_command: bool,
     show_add_picker: bool,
@@ -131,6 +136,16 @@ struct Desktop {
 impl Desktop {
     fn new(app: App, cc: &eframe::CreationContext<'_>) -> Self {
         apply_theme(&cc.egui_ctx);
+        Self::build(app)
+    }
+
+    /// Build the desktop without an eframe context, for headless GUI tests.
+    #[cfg(test)]
+    fn for_test(app: App) -> Self {
+        Self::build(app)
+    }
+
+    fn build(app: App) -> Self {
         let snapshot = app.snapshot();
         let mut desktop = Self {
             app,
@@ -145,6 +160,7 @@ impl Desktop {
             timecode_at: "00:00:00:00".into(),
             timecode_event: String::new(),
             cameras: BTreeMap::new(),
+            encoders: BTreeMap::new(),
             focus_command: false,
             show_add_picker: false,
             picker_pos: Pos2::ZERO,
@@ -386,6 +402,7 @@ impl Desktop {
         if close {
             self.model.remove_window(window.id);
             self.cameras.remove(&window.id);
+            self.encoders.remove(&window.id);
             if self.drag.is_some_and(|drag| drag.id == window.id) {
                 self.drag = None;
             }

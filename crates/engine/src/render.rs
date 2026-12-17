@@ -164,7 +164,11 @@ impl<'a> Stage<'a> {
     }
 
     pub fn level(&self, fixture: &Fixture, attribute: &str) -> f64 {
-        self.apply_masters(fixture, attribute, self.base_level(fixture, attribute))
+        self.apply_masters(
+            fixture,
+            attribute,
+            self.effected_level(fixture, attribute, false),
+        )
     }
 
     /// The rendered value: like [`Stage::level`], but selected fixtures are
@@ -175,21 +179,22 @@ impl<'a> Stage<'a> {
     /// highlighted rig. Only the renderer calls this; listings keep showing the
     /// programmed look.
     pub fn output_level(&self, fixture: &Fixture, attribute: &str) -> f64 {
-        let base = if self.highlight.on
+        let highlighted = self.highlight.on
             && is_intensity(attribute)
-            && self.highlight.fixtures.contains(&fixture.number)
-        {
-            1.0
-        } else {
-            self.base_level(fixture, attribute)
-        };
-        self.apply_masters(fixture, attribute, base)
+            && self.highlight.fixtures.contains(&fixture.number);
+        self.apply_masters(
+            fixture,
+            attribute,
+            self.effected_level(fixture, attribute, highlighted),
+        )
     }
 
-    /// Programmer over playback over home, then effects. No masters.
-    fn base_level(&self, fixture: &Fixture, attribute: &str) -> f64 {
+    /// Programmer over playback over home, before effects and masters. This is
+    /// the value a programmer command edits, so an encoder wheel starts here
+    /// and does not chase an effect or a master position.
+    pub(crate) fn base_level(&self, fixture: &Fixture, attribute: &str) -> f64 {
         // Programmer beats playback beats home beats nothing.
-        let base = match self.source(fixture, attribute) {
+        match self.source(fixture, attribute) {
             ValueSource::Programmer => self
                 .programmer
                 .get(fixture.number, attribute)
@@ -197,7 +202,16 @@ impl<'a> Stage<'a> {
             ValueSource::Playback => self.playback.get(fixture.number, attribute).unwrap_or(0.0),
             ValueSource::Home => self.show.home_level(fixture, attribute),
             ValueSource::None => 0.0,
-        };
+        }
+    }
+
+    /// The base level with effects applied, or full when highlight overrides
+    /// an intensity attribute. Masters and blackout are applied afterwards.
+    fn effected_level(&self, fixture: &Fixture, attribute: &str, highlighted: bool) -> f64 {
+        if highlighted {
+            return 1.0;
+        }
+        let base = self.base_level(fixture, attribute);
         match self.effects.get(fixture.number, attribute) {
             Some(offset) => (base + offset).clamp(0.0, 1.0),
             None => base,

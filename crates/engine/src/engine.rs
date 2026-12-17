@@ -2792,6 +2792,7 @@ impl Engine {
                 for channel in &mode.channels {
                     let key = channel.attribute.to_ascii_lowercase();
                     let level = stage.level(fixture, &channel.attribute);
+                    let base_level = stage.base_level(fixture, &channel.attribute);
                     if !seen.insert(key) {
                         continue;
                     }
@@ -2804,7 +2805,7 @@ impl Engine {
                         key: channel.attribute.clone(),
                         pool: palette::pool_for(fixture_type, &channel.attribute),
                         attribute: fixture_type.pretty_attribute(&channel.attribute),
-                        value: SheetValue::from_level(level, channel, unit),
+                        value: SheetValue::from_levels(level, base_level, channel, unit),
                     });
                 }
                 row
@@ -10807,6 +10808,40 @@ mod tests {
 
         engine.execute("Effect 1 Off").unwrap();
         assert_eq!(engine.render().slot(1, 1), Some(255), "the base is intact");
+    }
+
+    #[test]
+    fn the_sheet_base_value_ignores_effects_masters_and_blackout() {
+        let mut engine = engine();
+        let start = engine.clock();
+        engine.tick(start);
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Store Effect 1").unwrap();
+        engine.execute("Effect 1 On").unwrap();
+        engine.tick(start + Duration::from_millis(750));
+        engine.execute("Master Grand At 50").unwrap();
+        engine.execute("Blackout").unwrap();
+
+        let row = engine
+            .sheet_rows()
+            .into_iter()
+            .find(|row| row.number == 1)
+            .expect("fixture 1 is in the sheet");
+        let dimmer = row
+            .cells
+            .iter()
+            .find(|cell| cell.key == "Dimmer")
+            .expect("the demo fixture has a Dimmer cell");
+        assert_eq!(
+            dimmer.value.text, "0%",
+            "the rendered value follows effects, masters and blackout"
+        );
+        assert_eq!(dimmer.value.level, 0.0);
+        assert_eq!(
+            dimmer.value.base_text, "100%",
+            "the base value stays at the programmer's full"
+        );
+        assert!((dimmer.value.base_level - 1.0).abs() < 1e-9);
     }
 
     #[test]

@@ -10,20 +10,48 @@
 //! field is owned so the UI can drop the engine lock before drawing.
 
 use crate::color::Rgb;
-use crate::fixture_type::Channel;
+use crate::fixture_type::{Channel, SetSelector};
 use crate::palette::pool_rank;
 use crate::render::ValueSource;
 use crate::show::{Invert, RigPosition};
+
+/// One selectable set of a discrete channel, in DMX order.
+///
+/// `level` is the normalised midpoint of the set: an `At <attribute> <level>`
+/// command with this level selects the set, so an encoder bar can use the same
+/// command language as the command line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetSet {
+    pub name: String,
+    pub level: f64,
+}
 
 /// One parameter value on the Fixture Sheet, in the attribute's own terms.
 ///
 /// `text` is what the desk reads: a position in degrees (`-45°`), an intensity
 /// in percent (`50%`), or the named set a discrete channel is in (`Blue`,
-/// `Gobo 2`). The CLI and the GUI print the same string.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Gobo 2`). The CLI and the GUI print the same string. `level` is the
+/// normalised rendered level behind that text, and `sets` describes the
+/// channel's named sets when it is discrete, so a widget can step through
+/// them without a second reading of the show.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SheetValue {
     /// The value in the attribute's own unit, e.g. `-45°`, `50%` or `Blue`.
     pub text: String,
+    /// The normalised rendered level behind `text`, 0..=1.
+    pub level: f64,
+    /// Named sets in DMX order for a discrete channel; empty otherwise.
+    pub sets: Vec<SheetSet>,
+    /// Index in `sets` of the set the base level is in, when it names a set.
+    /// The encoder wheel follows this, so an effect never moves its set.
+    pub current_set: Option<usize>,
+    /// The value in the attribute's own unit before effects, intensity masters
+    /// and blackout. A wheel that writes back to the programmer steps from
+    /// here, so an effect or a master position does not change the value it
+    /// edits.
+    pub base_text: String,
+    /// The normalised base level behind `base_text`, 0..=1.
+    pub base_level: f64,
 }
 
 impl SheetValue {
@@ -37,25 +65,72 @@ impl SheetValue {
     /// channel with no functions has no physical scale, so the normalised level
     /// stays a percentage.
     pub fn from_level(level: f64, channel: &Channel, unit: &str) -> Self {
-        let level = if level.is_finite() {
-            level.clamp(0.0, 1.0)
+        Self::from_levels(level, level, channel, unit)
+    }
+
+    /// Read a rendered level and the programmer-level base it came from.
+    /// Effects, intensity masters and blackout change only `level`;
+    /// `base_text` and `base_level` stay what a command edits.
+    pub fn from_levels(rendered: f64, base: f64, channel: &Channel, unit: &str) -> Self {
+        let level = clamp_level(rendered);
+        let base_level = clamp_level(base);
+        let sets: Vec<SheetSet> = if channel.is_discrete() {
+            channel
+                .sets()
+                .filter_map(|(index, function)| {
+                    channel
+                        .level_for_set(SetSelector::Index(index))
+                        .map(|level| SheetSet {
+                            name: function.name.clone(),
+                            level,
+                        })
+                })
+                .collect()
         } else {
-            0.0
+            Vec::new()
         };
-        let percent = (level * 100.0).round().clamp(0.0, 100.0) as u8;
-        if let Some(set) = channel.discrete_set_at(level) {
-            return Self {
-                text: set.name.clone(),
-            };
-        }
-        let Some(physical) = channel.physical_at_level(level) else {
-            return Self {
-                text: format!("{percent}%"),
-            };
+        // The encoder edits the base level, so its current set follows that
+        // level; an effect or playback look never moves the wheel's set.
+        let current_set = if sets.is_empty() {
+            None
+        } else {
+            channel.discrete_set_at(base_level).and_then(|set| {
+                channel
+                    .sets()
+                    .find(|(_, function)| std::ptr::eq(*function, set))
+                    .map(|(index, _)| index - 1)
+            })
         };
         Self {
-            text: measurement(physical, unit),
+            text: read_level(level, channel, unit),
+            level,
+            sets,
+            current_set,
+            base_text: read_level(base_level, channel, unit),
+            base_level,
         }
+    }
+}
+
+fn clamp_level(level: f64) -> f64 {
+    if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The operator-facing reading of one normalised level. Shared by the rendered
+/// text and the unmastered base text, so both use the attribute's own sets,
+/// physical range and unit.
+fn read_level(level: f64, channel: &Channel, unit: &str) -> String {
+    let percent = (level * 100.0).round().clamp(0.0, 100.0) as u8;
+    if let Some(set) = channel.discrete_set_at(level) {
+        return set.name.clone();
+    }
+    match channel.physical_at_level(level) {
+        Some(physical) => measurement(physical, unit),
+        None => format!("{percent}%"),
     }
 }
 
@@ -106,7 +181,7 @@ fn unit_suffix(unit: &str) -> String {
 }
 
 /// One attribute cell on the sheet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SheetCell {
     /// `P`, `Pb`, `H` or `-`.
     pub source: ValueSource,
@@ -134,7 +209,7 @@ impl SheetCell {
 }
 
 /// One fixture row on the sheet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SheetRow {
     pub number: u16,
     pub name: String,
@@ -217,7 +292,7 @@ impl SheetColumn {
 }
 
 /// One fixture on the Fixture Sheet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SheetTableRow {
     pub number: u16,
     pub name: String,
@@ -241,7 +316,7 @@ impl SheetTableRow {
 /// Every patched fixture as one row and every attribute the show uses as one
 /// column. Folded once per snapshot from the same `SheetRow`s the Patch window
 /// uses, so a front end paints without grouping or a second interpretation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SheetTable {
     pub columns: Vec<SheetColumn>,
     pub rows: Vec<SheetTableRow>,
@@ -418,6 +493,11 @@ mod tests {
             attribute: label.into(),
             value: SheetValue {
                 text: format!("{level}%"),
+                level: f64::from(level) / 100.0,
+                sets: Vec::new(),
+                current_set: None,
+                base_text: format!("{level}%"),
+                base_level: f64::from(level) / 100.0,
             },
         }
     }
@@ -493,17 +573,39 @@ mod tests {
             ],
         );
         assert_eq!(SheetValue::from_level(0.0, &wheel, "Percent").text, "Open");
-        let red = wheel
-            .level_for_set(crate::fixture_type::SetSelector::Name("Red"))
-            .unwrap();
-        assert_eq!(SheetValue::from_level(red, &wheel, "Percent").text, "Red");
+        let red = wheel.level_for_set(SetSelector::Name("Red")).unwrap();
+        let value = SheetValue::from_level(red, &wheel, "Percent");
+        assert_eq!(value.text, "Red");
+        assert_eq!(value.level, red);
+        assert_eq!(
+            value
+                .sets
+                .iter()
+                .map(|set| set.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Open", "Blue", "Red"]
+        );
+        assert_eq!(value.current_set, Some(2));
+        assert_eq!(
+            value.sets[2].level,
+            wheel.level_for_set(SetSelector::Name("Red")).unwrap(),
+            "each set carries the level that selects it"
+        );
+        let blue = wheel.level_for_set(SetSelector::Name("Blue")).unwrap();
+        assert_eq!(
+            SheetValue::from_level(blue, &wheel, "Percent").current_set,
+            Some(1)
+        );
 
         let zoom = channel("Zoom", vec![function("Zoom", 0, 255, 10.0, 60.0)]);
+        let zoom = SheetValue::from_level(0.0, &zoom, "Degree");
         assert_eq!(
-            SheetValue::from_level(0.0, &zoom, "Degree").text,
-            "10°",
+            zoom.text, "10°",
             "one continuous band is a measurement, not a set name"
         );
+        assert!(zoom.sets.is_empty());
+        assert_eq!(zoom.current_set, None);
+        assert_eq!(zoom.level, 0.0);
     }
 
     fn row(number: u16, name: &str, cells: Vec<SheetCell>) -> SheetRow {

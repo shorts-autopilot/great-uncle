@@ -21,7 +21,7 @@ dragged by its title bar and resized on the grid, never overlapping. Each
 window also carries a thin outline on the grid cells it claims and a faint
 body fill, so its footprint is visible on the dark canvas. Layout is session
 state: it starts blank on every launch and is not saved into the show or desk.
-The 18 window kinds, their default and minimum sizes, their tab
+The 19 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent.
 
@@ -30,14 +30,16 @@ Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
 `listings.types`, the sequence sheet from
 `listings.playback`,
 the five pool views from `listings.pools`, the timecode viewer from
-`listings.timecode`, the 3D Viewer from `listings.rig`, Status from
-`listings.status`, the DMX sheet from `frame`, and the master, playback and
-running views from `desk` and `playing`.
+`listings.timecode`, the 3D Viewer from `listings.rig`, the Encoder Bar from
+`listings.sheet_table` and the selection, Status from `listings.status`, the
+DMX sheet from `frame`, and the master, playback and running views from `desk`
+and `playing`.
 Board keys append to the command line the way the desk's keys do: `Fixture 1`,
 then `At 50`, then Please (or Enter) runs `Fixture 1 At 50`; Escape clears the
-line. Faders are the one exception — a drag sends one `Executor n At pc` per
-step, because a level has to track the gesture. The Command Line and Command
-Line History panes share the prompt. The snapshot is rebuilt when the revision
+line. Faders and the Encoder Bar are the exceptions — a fader drag sends one
+`Executor n At pc` per step, and an encoder step sends one `At <attribute>
+<percent>` because those levels have to track the gesture. The Command Line and
+Command Line History panes share the prompt. The snapshot is rebuilt when the revision
 changes and at least every 250 ms, and drawing never holds the engine lock.
 While a 3D Viewer is open on a rig larger than 64 fixtures, the window also
 takes a rig-only snapshot every 50 ms, so a moving beam stays smooth without
@@ -67,6 +69,27 @@ terms: pan and tilt in degrees with 0° in the middle, intensities in percent,
 and a wheel as the name of the set it is in. Its header row and its Name, FID
 and Patch columns are painted over the scrolling body, so both stay in view
 while the rig is panned in either direction.
+
+The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
+cells) that can be resized down to 6 × 2, dragged and closed like any window.
+Every frame it recomputes its layout from the pane rectangle, so the eight
+feature tabs (Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers) and
+the four display boxes fill the tile at any size. The active tab belongs to that
+window and defaults to Dimmer. It lists the matching feature pool's parameters
+for the current selection, with columns in Fixture Sheet desk order and
+fixtures in selection order, showing a parameter only when every selected
+fixture has it; unused boxes are greyed out.
+A moving wash therefore shows Dimmer alone on Dimmer, Pan and Tilt on Position,
+Red through White on Color, and its beam parameters on Beam; Focus, Control and
+Shapers stay greyed unless the profiles declare those pools. Each active box
+shows the parameter name, a virtual wheel and the value in the attribute's own
+terms (`0°`, `50%`, `Gobo 1`, or `Mixed` when the selection differs). Scrolling
+over the box or dragging the wheel sends the existing `At <attribute>
+<percent>` command: 1% per step for a continuous attribute, one named set per
+step for a discrete wheel, clamped at the ends. The wheel follows the base
+value a command edits, so an effect, grand master or blackout does not change
+the value it steps. With no selection, or no parameter of that feature on the
+selection, all four boxes stay greyed and show a short hint.
 
 The Patch window follows the desk's own flow. Its table shows FID, name, type,
 mode and address with the four invert boxes; right-click an address to edit it,
@@ -99,10 +122,10 @@ driver; release packaging enables the feature.
 
 The picker's five tabs and tiles are in the window, but a tile shows only the
 window name; choosing one places that window at the clicked cell. Every one of
-the 18 kinds renders its pane: 3D Viewer, Fixture Sheet, Sequence Sheet,
-Playbacks, Pools, Presets, Groups, Worlds, Filters, Effects, Timecode Viewer,
-Command Line, Command Line History, DMX Sheet, Masters, Running Playbacks, Patch
-and Status.
+the 19 kinds renders its pane: 3D Viewer, Encoder Bar, Fixture Sheet, Sequence
+Sheet, Playbacks, Pools, Presets, Groups, Worlds, Filters, Effects, Timecode
+Viewer, Command Line, Command Line History, DMX Sheet, Masters, Running
+Playbacks, Patch and Status.
 The full
 catalogue — present and deferred — is recorded in
 [`design/25-window-workspace.md`](design/25-window-workspace.md) with the

@@ -8,6 +8,21 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- An Encoder Bar window: a landscape tile (default 8 × 3 cells, minimum
+  6 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
+  Control and Shapers — above four encoder display boxes. Each tab fills the
+  boxes with that feature pool's parameters for the selected fixtures and
+  greys the unused boxes out, so Dimmer shows one encoder, Position shows Pan
+  and Tilt, and Color shows Red, Green, Blue and White on a moving wash. Every
+  active box has a virtual wheel that turns with the mouse wheel or a drag, its
+  parameter name and its value; a continuous step moves 1% and a discrete
+  channel steps one named set, clamped at the ends. Each step sends the existing
+  `At <attribute> <percent>` command through the model; no new command, show
+  format or desk format. The sheet listing now carries the unmastered base
+  value and a discrete channel's named sets so the bar steps from the value a
+  command edits and never from an effect or master reading. Its tab and drag
+  state are session-only, and a wheel on a Dimmer stays correct while a grand
+  master or blackout is down.
 - A 3D Viewer window and fixture positions. `Fixture 1 Position <x> <y> <z>` and
   `Group 1 Position …` store metres on a Z-up stage (+X stage left, +Y upstage,
   +Z height), the origin is the default, and the reply prints no unit. The
