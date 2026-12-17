@@ -170,19 +170,29 @@ impl WindowKind {
         }
     }
 
-    /// The smallest useful size, in grid cells.
+    /// The smallest useful size, in grid cells. Panes clip or scroll their
+    /// content, so most shrink to two by two cells and the single-line command
+    /// and status panes to two by one. The Fixture Sheet keeps four columns so
+    /// its frozen labels still leave a parameter column, the Sequence Sheet
+    /// keeps three, and the Encoder Bar keeps four for its eight tabs.
     pub fn min_size(self) -> (u16, u16) {
         match self {
-            WindowKind::ThreeD | WindowKind::FixtureSheet | WindowKind::SequenceSheet => (4, 3),
-            WindowKind::EncoderBar => (6, 2),
-            WindowKind::Pools | WindowKind::Timecode | WindowKind::DmxSheet => (3, 3),
-            WindowKind::CommandLine
+            WindowKind::FixtureSheet | WindowKind::EncoderBar => (4, 2),
+            WindowKind::SequenceSheet => (3, 2),
+            WindowKind::CommandLine | WindowKind::RunningPlaybacks | WindowKind::Status => (2, 1),
+            WindowKind::ThreeD
+            | WindowKind::Playbacks
+            | WindowKind::Pools
+            | WindowKind::Presets
+            | WindowKind::Groups
+            | WindowKind::Worlds
+            | WindowKind::Filters
+            | WindowKind::Effects
+            | WindowKind::Timecode
             | WindowKind::CommandLineHistory
-            | WindowKind::Patch
-            | WindowKind::RunningPlaybacks => (3, 2),
-            WindowKind::Playbacks | WindowKind::Presets | WindowKind::Groups => (3, 2),
-            WindowKind::Worlds | WindowKind::Filters | WindowKind::Effects => (3, 2),
-            WindowKind::Masters | WindowKind::Status => (3, 2),
+            | WindowKind::DmxSheet
+            | WindowKind::Masters
+            | WindowKind::Patch => (2, 2),
         }
     }
 }
@@ -310,35 +320,63 @@ impl Workspace {
         self.add_at(kind, None)
     }
 
-    /// Add a window, preferring `cell` when it can fit there.
+    /// Add a window, preferring `cell` when it can fit there. A window starts
+    /// at its default size; when the screen has no room for that, it tries
+    /// smaller sizes down to its minimum, largest area first, so a tight free
+    /// area can still hold a window. With a clicked cell, the largest size
+    /// that fits there wins even when the default would fit elsewhere.
     pub fn add_at(&mut self, kind: WindowKind, cell: Option<(u16, u16)>) -> Option<WindowId> {
-        let (width, height) = kind.default_size();
-        let width = width.min(COLUMNS);
-        let height = height.min(ROWS);
-        let mut candidates = Vec::new();
-        if let Some((x, y)) = cell {
-            let x = x.min(COLUMNS.saturating_sub(width));
-            let y = y.min(ROWS.saturating_sub(height));
-            candidates.push((x, y));
+        let (default_width, default_height) = kind.default_size();
+        let (min_width, min_height) = kind.min_size();
+        let default_width = default_width.min(COLUMNS).max(min_width.min(COLUMNS));
+        let default_height = default_height.min(ROWS).max(min_height.min(ROWS));
+        let mut sizes: Vec<(u16, u16)> = Vec::new();
+        for width in min_width.min(default_width)..=default_width {
+            for height in min_height.min(default_height)..=default_height {
+                sizes.push((width, height));
+            }
         }
-        for y in 0..=ROWS.saturating_sub(height) {
-            for x in 0..=COLUMNS.saturating_sub(width) {
-                if !candidates.contains(&(x, y)) {
-                    candidates.push((x, y));
+        // Largest area first; wider first on a tie, then taller, then the
+        // size loop's ascending order is reversed into a deterministic list.
+        sizes.sort_by_key(|&(width, height)| {
+            (
+                std::cmp::Reverse(u32::from(width) * u32::from(height)),
+                std::cmp::Reverse(width),
+                std::cmp::Reverse(height),
+            )
+        });
+
+        // The clicked cell is strongest: use the largest size that fits there.
+        if let Some((click_x, click_y)) = cell {
+            for &(width, height) in &sizes {
+                let x = click_x.min(COLUMNS.saturating_sub(width));
+                let y = click_y.min(ROWS.saturating_sub(height));
+                let rect = GridRect::new(x, y, width, height);
+                if self.fits(rect, None) {
+                    return Some(self.place(kind, rect));
                 }
             }
         }
-        let (x, y) = candidates
-            .into_iter()
-            .find(|(x, y)| self.fits(GridRect::new(*x, *y, width, height), None))?;
+
+        // Otherwise take the largest window that fits anywhere on the screen.
+        for (width, height) in sizes {
+            for y in 0..=ROWS.saturating_sub(height) {
+                for x in 0..=COLUMNS.saturating_sub(width) {
+                    let rect = GridRect::new(x, y, width, height);
+                    if self.fits(rect, None) {
+                        return Some(self.place(kind, rect));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn place(&mut self, kind: WindowKind, rect: GridRect) -> WindowId {
         let id = WindowId(self.next_id);
         self.next_id += 1;
-        self.windows.push(Window {
-            id,
-            kind,
-            rect: GridRect::new(x, y, width, height),
-        });
-        Some(id)
+        self.windows.push(Window { id, kind, rect });
+        id
     }
 
     /// Remove one window. The remaining windows keep their IDs and places.
@@ -522,8 +560,101 @@ mod tests {
         let rect = workspace.get(id).unwrap().rect;
         assert_eq!(rect.width, 8);
         assert_eq!(rect.height, 5);
-        assert!(workspace.resize(id, 4, 3));
-        assert!(!workspace.resize(id, 3, 3));
+        assert!(workspace.resize(id, 4, 2));
+        assert!(!workspace.resize(id, 4, 1));
+        assert!(!workspace.resize(id, 3, 2));
+    }
+
+    #[test]
+    fn a_window_shrinks_to_fit_a_smaller_free_area_when_spawned() {
+        let mut workspace = Workspace::new();
+        for x in [0_u16, 6] {
+            for y in [0_u16, 2, 4] {
+                let id = workspace
+                    .add_at(WindowKind::CommandLine, Some((x, y)))
+                    .expect("a 6 × 2 command line fills its two rows");
+                assert_eq!(workspace.get(id).unwrap().rect.width, 6);
+                assert_eq!(workspace.get(id).unwrap().rect.height, 2);
+            }
+        }
+        assert_eq!(workspace.windows().len(), 6, "rows 0..6 are full");
+
+        // Only a 12 × 2 strip is free: the Fixture Sheet shrinks from 8 × 5
+        // to fit the clicked strip instead of refusing to spawn.
+        let sheet = workspace
+            .add_at(WindowKind::FixtureSheet, Some((0, 6)))
+            .expect("the sheet fits a 12 × 2 strip");
+        assert_eq!(
+            workspace.get(sheet).unwrap().rect,
+            GridRect::new(0, 6, 8, 2)
+        );
+
+        // The remaining 4 × 2 corner holds the Encoder Bar at its new minimum.
+        let bar = workspace
+            .add_at(WindowKind::EncoderBar, Some((8, 6)))
+            .expect("the encoder bar fits a 4 × 2 gap");
+        assert_eq!(workspace.get(bar).unwrap().rect, GridRect::new(8, 6, 4, 2));
+        assert!(
+            workspace.add(WindowKind::Status).is_none(),
+            "screen is full"
+        );
+    }
+
+    #[test]
+    fn an_occupied_clicked_cell_falls_back_to_the_largest_free_area() {
+        let mut workspace = Workspace::new();
+        // Fill the screen except the top-left 8 × 3 rectangle.
+        workspace.add_at(WindowKind::Presets, Some((8, 0))).unwrap();
+        for x in [0_u16, 4, 8] {
+            workspace.add_at(WindowKind::Presets, Some((x, 3))).unwrap();
+        }
+        for x in [0_u16, 4, 8] {
+            workspace.add_at(WindowKind::Presets, Some((x, 6))).unwrap();
+        }
+        // Clicking inside the occupied top-right cell cannot hold any size, so
+        // the Encoder Bar takes its default 8 × 3 at the top-left instead.
+        let bar = workspace
+            .add_at(WindowKind::EncoderBar, Some((10, 1)))
+            .expect("the free top-left area holds the bar");
+        assert_eq!(workspace.get(bar).unwrap().rect, GridRect::new(0, 0, 8, 3));
+        assert!(
+            workspace.add(WindowKind::Status).is_none(),
+            "screen is full"
+        );
+    }
+
+    #[test]
+    fn a_clicked_cell_wins_over_a_larger_free_area_elsewhere() {
+        let mut workspace = Workspace::new();
+        // Leave an 8 × 3 area at the top-left, fill rows 3..6, and leave a
+        // 4 × 2 corner at the bottom-right around the click at (8, 6).
+        workspace.add_at(WindowKind::Presets, Some((8, 0))).unwrap();
+        for x in [0_u16, 4, 8] {
+            workspace.add_at(WindowKind::Presets, Some((x, 3))).unwrap();
+        }
+        for x in [0_u16, 4] {
+            let id = workspace
+                .add_at(WindowKind::Presets, Some((x, 6)))
+                .expect("the bottom-left cells shrink to 4 × 2");
+            assert_eq!(workspace.get(id).unwrap().rect.height, 2);
+        }
+
+        // The default 8 × 3 Encoder Bar fits at the top-left, but the click at
+        // the 4 × 2 corner wins with the largest size that fits there.
+        let bar = workspace
+            .add_at(WindowKind::EncoderBar, Some((8, 6)))
+            .expect("the clicked corner holds a reduced encoder bar");
+        let rect = workspace.get(bar).unwrap().rect;
+        assert_eq!(rect, GridRect::new(8, 6, 4, 2));
+
+        // Without a clicked cell, the next one takes the full 8 × 3 area.
+        let second = workspace
+            .add_at(WindowKind::EncoderBar, None)
+            .expect("the top-left holds a default encoder bar");
+        assert_eq!(
+            workspace.get(second).unwrap().rect,
+            GridRect::new(0, 0, 8, 3)
+        );
     }
 
     #[test]
@@ -562,7 +693,7 @@ mod tests {
         assert_eq!(WindowKind::ALL[0], WindowKind::ThreeD);
         assert_eq!(WindowKind::ThreeD.title(), "3D Viewer");
         assert_eq!(WindowKind::ThreeD.default_size(), (8, 6));
-        assert_eq!(WindowKind::ThreeD.min_size(), (4, 3));
+        assert_eq!(WindowKind::ThreeD.min_size(), (2, 2));
         assert!(WindowTab::Common.kinds().contains(&WindowKind::ThreeD));
         assert!(WindowTab::Tools.kinds().contains(&WindowKind::ThreeD));
     }
@@ -573,7 +704,7 @@ mod tests {
         let (width, height) = WindowKind::EncoderBar.default_size();
         assert!(width > height, "the default encoder bar is landscape");
         assert_eq!((width, height), (8, 3));
-        assert_eq!(WindowKind::EncoderBar.min_size(), (6, 2));
+        assert_eq!(WindowKind::EncoderBar.min_size(), (4, 2));
         assert!(WindowTab::Common.kinds().contains(&WindowKind::EncoderBar));
         assert!(WindowTab::Tools.kinds().contains(&WindowKind::EncoderBar));
         let titles: Vec<&str> = WindowKind::ALL.iter().map(|kind| kind.title()).collect();

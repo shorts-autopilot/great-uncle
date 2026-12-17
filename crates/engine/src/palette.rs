@@ -6,8 +6,12 @@
 //! profile spot with a different colour system.
 //!
 //! Pool names come from the fixture type's own GDTF `Feature` (the part before
-//! the first dot), falling back to the standard attribute name prefixes. They
-//! are matched case-insensitively and never invented for a fixture type.
+//! the first dot), falling back to the standard attribute name prefixes. The
+//! desk taxonomy fixes Zoom and Focus in the Focus pool and shutter, strobe,
+//! iris, prism, frost and beam attributes in the Beam pool even when a profile
+//! calls them something else, so the Focus and Beam tabs and palettes stay
+//! consistent. Names are matched case-insensitively and never invented for a
+//! fixture type.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,8 +63,31 @@ impl Palette {
     }
 }
 
+/// The desk pools fixed by standard technical attribute names, whatever the
+/// profile's feature says: Zoom and Focus are Focus; shutter, strobe, iris,
+/// prism, frost and beam-angle attributes are Beam.
+fn desk_pool(attribute: &str) -> Option<&'static str> {
+    let lower = attribute.to_ascii_lowercase();
+    if lower.starts_with("zoom") || lower.starts_with("focus") {
+        Some("Focus")
+    } else if lower.starts_with("beam")
+        || lower.starts_with("shutter")
+        || lower.starts_with("iris")
+        || lower.starts_with("prism")
+        || lower.starts_with("frost")
+        || lower.starts_with("strobe")
+    {
+        Some("Beam")
+    } else {
+        None
+    }
+}
+
 /// Pool for one attribute of one fixture type.
 pub fn pool_for(fixture_type: &FixtureType, attribute: &str) -> String {
+    if let Some(pool) = desk_pool(attribute) {
+        return pool.to_string();
+    }
     if let Some(definition) = fixture_type.attribute(attribute) {
         let feature = definition.feature.trim();
         if !feature.is_empty() {
@@ -72,7 +99,8 @@ pub fn pool_for(fixture_type: &FixtureType, attribute: &str) -> String {
 }
 
 /// Desk order for a Fixture Sheet column, by pool: intensity first, then
-/// position, colour, gobo, beam and the rest. An unknown pool sorts last.
+/// position, colour, gobo, beam, focus, control, shapers and the rest. An
+/// unknown pool sorts last.
 pub fn pool_rank(pool: &str) -> u8 {
     match pool {
         "Dimmer" => 0,
@@ -80,12 +108,18 @@ pub fn pool_rank(pool: &str) -> u8 {
         "Color" => 2,
         "Gobo" => 3,
         "Beam" => 4,
-        _ => 5,
+        "Focus" => 5,
+        "Control" => 6,
+        "Shapers" => 7,
+        _ => 8,
     }
 }
 
 /// Attribute name prefixes used when a profile has no feature metadata.
 fn guess_pool(attribute: &str) -> &'static str {
+    if let Some(pool) = desk_pool(attribute) {
+        return pool;
+    }
     let lower = attribute.to_ascii_lowercase();
     if lower == "dimmer" || lower == "intensity" {
         "Dimmer"
@@ -95,16 +129,6 @@ fn guess_pool(attribute: &str) -> &'static str {
         "Position"
     } else if lower.starts_with("gobo") {
         "Gobo"
-    } else if lower.starts_with("zoom")
-        || lower.starts_with("focus")
-        || lower.starts_with("beam")
-        || lower.starts_with("shutter")
-        || lower.starts_with("iris")
-        || lower.starts_with("prism")
-        || lower.starts_with("frost")
-        || lower.starts_with("strobe")
-    {
-        "Beam"
     } else {
         OTHER_POOL
     }
@@ -238,9 +262,41 @@ mod tests {
         let mut fixture_type = demo_fixture_type();
         fixture_type.attributes.clear();
         assert_eq!(pool_for(&fixture_type, "Pan"), "Position");
-        assert_eq!(pool_for(&fixture_type, "Zoom"), "Beam");
+        assert_eq!(pool_for(&fixture_type, "Zoom"), "Focus");
+        assert_eq!(pool_for(&fixture_type, "Focus"), "Focus");
+        assert_eq!(pool_for(&fixture_type, "Strobe"), "Beam");
+        assert_eq!(pool_for(&fixture_type, "Shutter"), "Beam");
         assert_eq!(pool_for(&fixture_type, "Prism1"), "Beam");
         assert_eq!(pool_for(&fixture_type, "SomethingElse"), OTHER_POOL);
+    }
+
+    #[test]
+    fn zoom_and_focus_stay_in_the_focus_pool_even_if_a_profile_says_beam() {
+        let mut fixture_type = demo_fixture_type();
+        fixture_type
+            .attributes
+            .push(crate::fixture_type::AttributeDef {
+                name: "Zoom".into(),
+                pretty: "Zoom".into(),
+                feature: "Beam".into(),
+                unit: "Degree".into(),
+            });
+        fixture_type
+            .attributes
+            .push(crate::fixture_type::AttributeDef {
+                name: "Focus".into(),
+                pretty: "Focus".into(),
+                feature: "Beam".into(),
+                unit: "Percent".into(),
+            });
+        assert_eq!(pool_for(&fixture_type, "Zoom"), "Focus");
+        assert_eq!(pool_for(&fixture_type, "Focus"), "Focus");
+        let mut shutter = fixture_type.attributes.last().unwrap().clone();
+        shutter.name = "Shutter".into();
+        shutter.pretty = "Shutter".into();
+        shutter.feature = "Other".into();
+        fixture_type.attributes.push(shutter);
+        assert_eq!(pool_for(&fixture_type, "Shutter"), "Beam");
     }
 
     #[test]

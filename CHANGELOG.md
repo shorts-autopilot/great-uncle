@@ -9,7 +9,7 @@ All notable changes to OpenLight are recorded here. The format follows
 ### Added
 
 - An Encoder Bar window: a landscape tile (default 8 × 3 cells, minimum
-  6 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
+  4 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
   Control and Shapers — above four encoder display boxes. Each tab fills the
   boxes with that feature pool's parameters for the selected fixtures and
   greys the unused boxes out, so Dimmer shows one encoder, Position shows Pan
@@ -143,6 +143,24 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Changed
 
+- Feature pools now follow the desk taxonomy for lens and beam controls: Zoom
+  and Focus belong to Focus, and shutter, strobe, iris, prism, frost and beam
+  attributes belong to Beam, even when a profile labels them differently. The
+  built-in moving wash and moving spot profiles declare Zoom and Focus as Focus,
+  and the Encoder Bar shows Zoom and Focus on the Focus tab and Strobe, Shutter,
+  Prism and their peers on the Beam tab.
+- Windows can spawn and resize much smaller. The minimum size drops to 2 × 2 for
+  most panes (2 × 1 for the Command Line, Running Playbacks and Status), 3 × 2
+  for the Sequence Sheet, and 4 × 2 for the Fixture Sheet and Encoder Bar. When
+  the screen has no room for a window's default rectangle, Add Window tries
+  smaller sizes down to that minimum, largest area first. A clicked empty cell
+  wins with the largest size that fits there, and the window falls back to the
+  best free rectangle elsewhere only when the clicked cell cannot hold the
+  minimum. At those sizes long window titles truncate before the close button,
+  the command prompt drops its prefix and shrinks its Please button when narrow,
+  the Command Line output, Playbacks and Masters scroll, the Fixture Sheet
+  narrows its Name column so a parameter column stays visible, and the Patch
+  footer and table fit the tile.
 - The Fixture Sheet is one table and nothing else: Name, FID and Patch, then a
   column for every parameter the patched fixtures use (dimmer, pan/tilt, colour,
   gobo, beam and the rest), with each fixture's current value in its row.

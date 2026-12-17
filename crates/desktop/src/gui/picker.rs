@@ -51,9 +51,9 @@ impl Desktop {
             });
         if let Some(kind) = chosen {
             // The clicked cell is the preferred corner. The workspace clamps it
-            // inside the screen edge and falls back to the first free slot if
-            // the cell is taken, so no catalogue option can be refused while
-            // there is room for it.
+            // inside the screen edge, shrinks toward the minimum to fit the
+            // cell, and falls back to the largest free rectangle if the cell
+            // cannot hold even the minimum.
             if self.model.add_window_at(kind, self.picker_cell).is_some() {
                 self.show_add_picker = false;
             }

@@ -13,8 +13,8 @@
     { "name": "ColorAdd_B", "pretty": "Blue", "feature": "Color", "unit": "Percent" },
     { "name": "ColorWheel", "pretty": "Colour", "feature": "Color", "unit": "Percent" },
     { "name": "Gobo", "pretty": "Gobo", "feature": "Gobo", "unit": "Percent" },
-    { "name": "Zoom", "pretty": "Zoom", "feature": "Beam", "unit": "Degree" },
-    { "name": "Focus", "pretty": "Focus", "feature": "Beam", "unit": "Percent" },
+    { "name": "Zoom", "pretty": "Zoom", "feature": "Focus", "unit": "Degree" },
+    { "name": "Focus", "pretty": "Focus", "feature": "Focus", "unit": "Percent" },
     { "name": "Prism", "pretty": "Prism", "feature": "Beam", "unit": "Percent" }
   ],
   "modes": [

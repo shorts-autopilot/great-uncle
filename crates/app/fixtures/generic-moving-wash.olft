@@ -12,8 +12,8 @@
     { "name": "ColorAdd_G", "pretty": "Green", "feature": "Color", "unit": "Percent" },
     { "name": "ColorAdd_B", "pretty": "Blue", "feature": "Color", "unit": "Percent" },
     { "name": "ColorAdd_W", "pretty": "White", "feature": "Color", "unit": "Percent" },
-    { "name": "Zoom", "pretty": "Zoom", "feature": "Beam", "unit": "Degree" },
-    { "name": "Focus", "pretty": "Focus", "feature": "Beam", "unit": "Percent" },
+    { "name": "Zoom", "pretty": "Zoom", "feature": "Focus", "unit": "Degree" },
+    { "name": "Focus", "pretty": "Focus", "feature": "Focus", "unit": "Percent" },
     { "name": "Strobe", "pretty": "Strobe", "feature": "Beam", "unit": "Percent" }
   ],
   "modes": [

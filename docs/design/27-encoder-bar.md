@@ -20,7 +20,7 @@ ordinary workspace window with the normal move, resize and close behaviour.
 ## Behaviour
 
 - **Window** — **Encoder Bar** is the 19th `WindowKind`. It opens as a landscape
-  8 × 3 cell tile with a 6 × 2 minimum, and is listed under Common, Tools and
+  8 × 3 cell tile with a 4 × 2 minimum, and is listed under Common, Tools and
   All. It moves and resizes on the 12 × 8 grid like every other window. Its
   layout is recalculated from its own pane rectangle every frame, so the tab
   strip and four boxes fill the pane at any position or size down to the
@@ -36,10 +36,12 @@ ordinary workspace window with the normal move, resize and close behaviour.
   and selected fixtures in selection order. A parameter is shown only when
   every selected fixture has it. A tab with more than four shared parameters
   shows the first four; unused slots are greyed out with a dash and a dim
-  wheel. Dimmer therefore uses the first
-  box on a dimmer, Position uses Pan then Tilt, and Color uses Red, Green, Blue
-  and White on an RGBW moving wash; Focus, Control and Shapers stay greyed on
-  a profile that declares no such pools.
+  wheel. Dimmer therefore uses the first box on a dimmer, Position uses Pan
+  then Tilt, and Color uses Red, Green, Blue and White on an RGBW moving wash.
+  Focus holds Zoom and Focus; Beam holds the lens shutter and beam controls —
+  Strobe, Shutter, Iris, Prism, Frost and Beam attributes — whatever a profile's
+  feature label says. Control and Shapers stay greyed on a profile that
+  declares no such pools.
 - **Values** — each active box shows the value in the attribute's own terms:
   degrees for position, percent for intensity, the named set for a discrete
   wheel. When the selected fixtures differ, the box reads `Mixed`; the wheel
@@ -77,6 +79,12 @@ ordinary workspace window with the normal move, resize and close behaviour.
   highlight remain in the rendered path. A discrete channel's `current_set`
   follows the base level so an effect cannot move the wheel's set. The Fixture
   Sheet continues to read `text` and is unchanged.
+- **Feature pools** — `palette::pool_for` routes standard Zoom and Focus
+  attributes to Focus and Shutter, Strobe, Iris, Prism, Frost and Beam
+  attributes to Beam regardless of a profile's own feature label. The built-in
+  moving wash and moving spot profiles declare Zoom and Focus as Focus. Fixture
+  Sheet columns sort in desk order: Dimmer, Position, Color, Gobo, Beam, Focus,
+  Control, Shapers, then the rest.
 - **`crates/desktop/src/encoder.rs`** — pure model: `EncoderTab`,
   `EncoderParameter`, `encoder_slots`, `step_command`, `attribute_command`,
   `command_percent`, and the `knob_fraction` helper. All command mapping and
@@ -95,9 +103,13 @@ ordinary workspace window with the normal move, resize and close behaviour.
 ## Tests
 
 - **Encoder model** — eight tabs in desk order; Dimmer, Position, Color, Beam
-  slot filling and greyed unused slots; a selection with differing values reads
-  `Mixed` and only shared parameters appear; empty and stale selections disable
-  all boxes.
+  (Strobe) and Focus (Zoom and Focus) slot filling and greyed unused slots; a
+  selection with differing values reads `Mixed` and only shared parameters
+  appear; empty and stale selections disable all boxes. Library integration
+  confirms the moving wash shows Zoom and Focus on Focus and Strobe on Beam,
+  and the moving spot shows Prism on Beam.
+- **Pools** — Zoom and Focus stay in Focus even when a profile labels them Beam,
+  and a Shutter attribute with another label stays in Beam.
 - **Stepping** — continuous steps produce `At Pan 51` and clamp at 0 and 1;
   discrete wheels step one named set and clamp at the ends; percent formatting
   trims trailing zeros.
@@ -117,8 +129,9 @@ ordinary workspace window with the normal move, resize and close behaviour.
   right, checking that the real pane switches tab, sends `At Pan 51` and
   `At Pan 52`, reads `5.4°` and `10.8°` from fresh snapshots and clears its drag
   state on release.
-- **Workspace** — 19-kind catalogue order, Encoder Bar default/minimum size,
-  title and Common/Tools membership.
+- **Workspace** — 19-kind catalogue order, Encoder Bar 8 × 3 default and 4 × 2
+  minimum, title and Common/Tools membership; spawning into a 4 × 2 corner
+  shrinks the bar to its minimum.
 - **Not tested here** — no display is available on this host, so the frame,
   wheel feel, text fit and resize behaviour have not been visually inspected.
 
@@ -140,11 +153,7 @@ ordinary workspace window with the normal move, resize and close behaviour.
   label fit and wheel contrast at small sizes need a real display pass.
 - **Wheel sensitivity** — 50 scroll points and 18 pixels per step were chosen
   for a desktop mouse; a touchpad or high-resolution wheel may need tuning.
-- **Stock Focus tab** — the built-in moving wash and spot profiles declare
-  their Focus attribute in the Beam feature pool, so the Focus tab is empty on
-  those profiles until a profile declares a Focus feature (or the stock
-  taxonomy changes). Control and Shapers likewise need profiles that declare
-  those pools.
 - **Selection is external** — without a selected fixture the bar is inert and
   shows a hint; selecting fixtures still needs the command line or a future
-  selection surface.
+  selection surface. Control and Shapers likewise stay greyed unless a profile
+  declares those pools.

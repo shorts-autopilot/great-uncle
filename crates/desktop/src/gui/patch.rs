@@ -675,7 +675,8 @@ impl Desktop {
         let mut commit = None;
         // Reserve the footer before the table claims the rest of the window, or
         // the scroll area fills the body and the button is drawn out of sight.
-        let table_height = (ui.available_height() - 44.0).max(80.0);
+        // A small tile keeps a scrollable slice of the table above the footer.
+        let table_height = (ui.available_height() - 44.0).max(24.0);
         ScrollArea::both()
             .max_height(table_height)
             .auto_shrink([false, false])
@@ -792,8 +793,9 @@ impl Desktop {
         }
         ui.separator();
         ui.horizontal(|ui| {
+            let width = ui.available_width().min(170.0);
             if ui
-                .add_sized([170.0, 28.0], Button::new("Insert New Fixture"))
+                .add_sized([width, 28.0], Button::new("Insert New Fixture"))
                 .clicked()
             {
                 open_library = true;

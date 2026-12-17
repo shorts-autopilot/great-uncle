@@ -101,8 +101,11 @@ pub struct Workspace {
 All). The workspace supplies `add`, `add_at`, `remove`, `clear`, `move_to`,
 `resize`, `window_at`, and the read-only window list.
 
-- `add_at` first tries the clicked grid cell, then the first free rectangle.
-  It returns `None` when the screen is full; the caller reports that rather than
+- `add_at` tries the window's default size first, then smaller sizes down to
+  its minimum, largest area first. With a clicked cell it uses the largest size
+  that fits that cell; when the cell cannot hold even the minimum, it falls
+  back to the largest free rectangle elsewhere. It returns `None` when the
+  screen cannot hold the minimum anywhere; the caller reports that rather than
   silently dropping the window.
 - `move_to` and `resize` refuse rectangles outside the screen grid, below the
   window's minimum, or overlapping another window. They return `bool`; the GUI
@@ -298,9 +301,11 @@ equal tiles. Each tile shows an empty placeholder box inline with the window
 name, which is the only text in the tile; hovering outlines it and the pointer
 becomes a hand. Choosing a tile calls `Model::add_window_at` with the kind and
 the cell that opened the picker, so that cell is the window's upper-left
-corner. The workspace clamps the rectangle inside the screen edge and falls
-back to the first free slot when the cell is already taken, so every catalogue
-tile opens its window while the screen has room. A successful placement closes
+corner. The workspace clamps the rectangle inside the screen edge, shrinks it
+toward the window's minimum when the default does not fit, and falls back to
+the largest free rectangle when the clicked cell cannot hold even the minimum,
+so every catalogue tile opens its window while the screen has room for that
+minimum. A successful placement closes
 the picker; Escape or the window's `×` closes it without adding anything. The
 tab selection resets to `Common` on the next open. `WindowTab` and
 `WindowKind::ALL` remain the source for the tiles.
@@ -348,17 +353,34 @@ the input when the rebuild reaches it; there is no second execution path.
    encoder display boxes; each step sends an existing `At` command through the
    model. The sheet listing carries the unmastered base value and a discrete
    channel's sets; design 27 owns the bar's model, gestures and boundaries.
+10. Reduced minimum window sizes across the catalogue and made `add_at` shrink
+    a spawned window down to its minimum when the default rectangle does not
+    fit, preferring the clicked cell and its largest fitting size. Made the
+    window frame and panes usable at those sizes: titles truncate before the
+    close button, the command prompt compact when narrow, the Command Line
+    output, Playbacks and Masters scroll, the Fixture Sheet narrows its Name
+    column to keep a parameter column visible, and the Patch footer sizes to the
+    tile. A headless GUI test paints every pane at its minimum size at 960 × 600
+    and 1440 × 900.
 
 ## Tests
 
 - **Blank start** — a new workspace has no windows, and adding/removing windows
   never runs a command or marks the snapshot dirty.
 - **Placement** — a window added without a cell goes to the first free grid
-  slot; a clicked cell is preferred when it fits; a full screen returns `None`.
+  slot at its default size; a clicked cell is preferred when it fits; a full
+  screen returns `None`.
+- **Tight spawning** — when only a small free area remains, a new window
+  shrinks from its default to its minimum (for example the Fixture Sheet to
+  8 × 2 in a full-width strip, and the Encoder Bar to 4 × 2 in a corner). A
+  clicked cell wins over a larger free area elsewhere with the largest size
+  that fits it; an occupied clicked cell falls back to the largest default
+  window that fits; with no click the largest free rectangle wins.
 - **No overlap** — moving or resizing onto another window fails and leaves the
   original rectangle intact.
 - **Bounds and minimums** — a window cannot move outside 12 × 8 or shrink below
-  its minimum; resizing clamps at the grid edge.
+  its minimum; resizing clamps at the grid edge. The small minimums are
+  exercised by resizing the Fixture Sheet to 4 × 2 and refusing 4 × 1 or 3 × 2.
 - **Identity** — every added window gets a unique ID, and closing one does not
   renumber the others.
 - **Clear** — removing all windows returns to the empty-screen state without
@@ -366,7 +388,7 @@ the input when the rebuild reaches it; there is no second execution path.
 - **Catalogue** — all 19 `WindowKind`s appear in `All`, no kind is duplicated in
   a tab, every default size fits the grid and its minimum, `3D Viewer` is
   first alphabetically and in Common and Tools, and `Encoder Bar` defaults to a
-  landscape 8 × 3 rectangle with a 6 × 2 minimum in Common and Tools.
+  landscape 8 × 3 rectangle with a 4 × 2 minimum in Common and Tools.
 - **History** — a successful command and a failed command each append one
   entry; the last entry records the error flag and message.
 - **Existing widget tests** — pool commands, fader commands, cue commands and

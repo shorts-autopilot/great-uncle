@@ -25,11 +25,14 @@ use openlight_desktop::workspace::WindowKind::{
 
 use super::{Desktop, ACCENT, DANGER, MUTED, OK, PANE_FILL, WINDOW_HEADER};
 
-/// Fixture-sheet geometry, in points. Name, FID and Patch keep a fixed width
-/// and stay frozen at the left; the header row stays frozen at the top, so a
-/// wide or long rig keeps its titles in view. A parameter column sizes itself
-/// to its header, and is never narrower than `SHEET_PARAM_WIDTH`.
+/// Fixture-sheet geometry, in points. Name, FID and Patch stay frozen at the
+/// left and the header row stays frozen at the top, so a wide or long rig keeps
+/// its titles in view. The Name column narrows toward `SHEET_NAME_MIN_WIDTH` in
+/// a narrow tile so at least one parameter column still shows. A parameter
+/// column sizes itself to its header, and is never narrower than
+/// `SHEET_PARAM_WIDTH`.
 const SHEET_NAME_WIDTH: f32 = 180.0;
+const SHEET_NAME_MIN_WIDTH: f32 = 72.0;
 const SHEET_FID_WIDTH: f32 = 44.0;
 const SHEET_PATCH_WIDTH: f32 = 60.0;
 const SHEET_PARAM_WIDTH: f32 = 76.0;
@@ -56,10 +59,17 @@ struct SheetLayout {
     total_width: f32,
 }
 
+/// The Name column width that leaves room for one parameter column when the
+/// sheet is narrower than its comfortable width.
+fn sheet_name_width(available: f32) -> f32 {
+    let rest = SHEET_FID_WIDTH + SHEET_PATCH_WIDTH + 3.0 * SHEET_COLUMN_GAP + SHEET_PARAM_WIDTH;
+    (available - rest).clamp(SHEET_NAME_MIN_WIDTH, SHEET_NAME_WIDTH)
+}
+
 impl SheetLayout {
-    fn new(widths: &[f32]) -> Self {
+    fn new(widths: &[f32], name_width: f32) -> Self {
         let name_x = 0.0;
-        let fid_x = name_x + SHEET_NAME_WIDTH + SHEET_COLUMN_GAP;
+        let fid_x = name_x + name_width + SHEET_COLUMN_GAP;
         let patch_x = fid_x + SHEET_FID_WIDTH + SHEET_COLUMN_GAP;
         let frozen_width = patch_x + SHEET_PATCH_WIDTH + SHEET_COLUMN_GAP;
         let mut param_x = Vec::with_capacity(widths.len());
@@ -144,6 +154,7 @@ impl Desktop {
         // Column starts relative to the table's left edge. The frozen block
         // ends where the parameter columns begin, gap included, so no value can
         // peek out beside a frozen cell.
+        let name_width = sheet_name_width(ui.available_width());
         let SheetLayout {
             name_x,
             fid_x,
@@ -151,7 +162,7 @@ impl Desktop {
             param_x,
             frozen_width,
             total_width,
-        } = SheetLayout::new(&widths);
+        } = SheetLayout::new(&widths, name_width);
         let body_height = SHEET_ROW_HEIGHT * table.rows.len() as f32;
         let total_height = SHEET_HEADER_HEIGHT + body_height;
 
@@ -234,7 +245,7 @@ impl Desktop {
                     // shows itself on hover, so a clipped name stays readable.
                     let name_rect = Rect::from_min_size(
                         pos2(view.left(), y),
-                        Vec2::new(SHEET_NAME_WIDTH, SHEET_ROW_HEIGHT),
+                        Vec2::new(name_width, SHEET_ROW_HEIGHT),
                     );
                     let name_hint = row.error.as_deref().unwrap_or(row.name.as_str());
                     ui.interact(
@@ -304,7 +315,7 @@ impl Desktop {
                 };
                 paint_sheet_text(
                     &painter,
-                    header_rect(name_x, SHEET_NAME_WIDTH),
+                    header_rect(name_x, name_width),
                     "Name",
                     false,
                     SHEET_HEADER,
@@ -565,76 +576,90 @@ impl Desktop {
                 .map(|view| view.flash)
                 .unwrap_or(false)
         });
-        ui.monospace(format!(
-            "FADERS  ·  page {}  {}",
-            self.snapshot.desk.page, self.snapshot.desk.page_name
-        ));
-        ScrollArea::horizontal()
-            .id_salt("playback-faders")
-            .auto_shrink([false, true])
+        ScrollArea::vertical()
+            .id_salt("playback-controls")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().slider_width = 48.0;
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.horizontal(|ui| {
-                    for number in 1..=9 {
-                        ui.vertical(|ui| {
-                            ui.monospace(format!("{number}"));
-                            let enabled = has_executor[number - 1];
-                            let before = self.faders[number - 1];
-                            let response = ui.add_enabled(
-                                enabled,
-                                egui::Slider::new(&mut self.faders[number - 1], 0.0..=100.0)
-                                    .vertical()
-                                    .show_value(true),
-                            );
-                            if response.changed() {
-                                pending = Some((number as u16, self.faders[number - 1] / 100.0));
-                            }
-                            if response.has_focus() {
-                                let step = step_from_keys(ui);
-                                if step != 0.0 {
-                                    self.faders[number - 1] = step_percent(before, step);
-                                    pending =
-                                        Some((number as u16, self.faders[number - 1] / 100.0));
-                                }
-                            }
-                            if enabled
-                                && ui
-                                    .selectable_label(flash[number - 1], RichText::new("F").small())
-                                    .on_hover_text("Flash")
-                                    .clicked()
-                            {
-                                flash_action = Some(if flash[number - 1] {
-                                    format!("Executor {number} Flash Off")
-                                } else {
-                                    format!("Executor {number} Flash")
+                ui.monospace(format!(
+                    "FADERS  ·  page {}  {}",
+                    self.snapshot.desk.page, self.snapshot.desk.page_name
+                ));
+                ScrollArea::horizontal()
+                    .id_salt("playback-faders")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().slider_width = 48.0;
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.horizontal(|ui| {
+                            for number in 1..=9 {
+                                ui.vertical(|ui| {
+                                    ui.monospace(format!("{number}"));
+                                    let enabled = has_executor[number - 1];
+                                    let before = self.faders[number - 1];
+                                    let response = ui.add_enabled(
+                                        enabled,
+                                        egui::Slider::new(
+                                            &mut self.faders[number - 1],
+                                            0.0..=100.0,
+                                        )
+                                        .vertical()
+                                        .show_value(true),
+                                    );
+                                    if response.changed() {
+                                        pending =
+                                            Some((number as u16, self.faders[number - 1] / 100.0));
+                                    }
+                                    if response.has_focus() {
+                                        let step = step_from_keys(ui);
+                                        if step != 0.0 {
+                                            self.faders[number - 1] = step_percent(before, step);
+                                            pending = Some((
+                                                number as u16,
+                                                self.faders[number - 1] / 100.0,
+                                            ));
+                                        }
+                                    }
+                                    if enabled
+                                        && ui
+                                            .selectable_label(
+                                                flash[number - 1],
+                                                RichText::new("F").small(),
+                                            )
+                                            .on_hover_text("Flash")
+                                            .clicked()
+                                    {
+                                        flash_action = Some(if flash[number - 1] {
+                                            format!("Executor {number} Flash Off")
+                                        } else {
+                                            format!("Executor {number} Flash")
+                                        });
+                                    }
                                 });
                             }
                         });
+                    });
+                ui.separator();
+                ui.monospace("GRAND");
+                let before = self.grand;
+                let response = ui.add(
+                    egui::Slider::new(&mut self.grand, 0.0..=100.0)
+                        .text("grand master")
+                        .show_value(true),
+                );
+                if response.changed() {
+                    pending = Some((0, self.grand / 100.0));
+                }
+                if response.has_focus() {
+                    let step = step_from_keys(ui);
+                    if step != 0.0 {
+                        self.grand = step_percent(before, step);
+                        pending = Some((0, self.grand / 100.0));
                     }
-                });
+                }
+                ui.add_space(4.0);
+                let running = self.snapshot.playing.len();
+                ui.monospace(format!("{running} playback(s) running"));
             });
-        ui.separator();
-        ui.monospace("GRAND");
-        let before = self.grand;
-        let response = ui.add(
-            egui::Slider::new(&mut self.grand, 0.0..=100.0)
-                .text("grand master")
-                .show_value(true),
-        );
-        if response.changed() {
-            pending = Some((0, self.grand / 100.0));
-        }
-        if response.has_focus() {
-            let step = step_from_keys(ui);
-            if step != 0.0 {
-                self.grand = step_percent(before, step);
-                pending = Some((0, self.grand / 100.0));
-            }
-        }
-        ui.add_space(4.0);
-        let running = self.snapshot.playing.len();
-        ui.monospace(format!("{running} playback(s) running"));
         if pending.is_some() {
             self.pending_fader = pending;
         }
@@ -645,28 +670,33 @@ impl Desktop {
 
     fn masters(&mut self, ui: &mut Ui) {
         let mut action = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Page Prev").clicked() {
-                action = Some("Page Prev".to_string());
-            }
-            if ui.button("Page Next").clicked() {
-                action = Some("Page Next".to_string());
-            }
-        });
-        ui.separator();
-        ui.monospace(format!(
-            "Page      {}  {}",
-            self.snapshot.desk.page, self.snapshot.desk.page_name
-        ));
-        ui.monospace(format!(
-            "Grand     {:.0}%",
-            self.snapshot.desk.grand * 100.0
-        ));
-        ui.monospace(format!("Rate      {:.0}%", self.snapshot.desk.rate * 100.0));
-        ui.monospace(format!("Tempo     {:.1} BPM", self.snapshot.desk.tempo));
-        ui.monospace(format!("Selected  {}", self.snapshot.desk.selection.len()));
-        ui.monospace(format!("Blind     {}", yes_no(self.snapshot.desk.blind)));
-        ui.monospace(format!("Blackout  {}", yes_no(self.snapshot.desk.blackout)));
+        ScrollArea::both()
+            .id_salt("masters")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Page Prev").clicked() {
+                        action = Some("Page Prev".to_string());
+                    }
+                    if ui.button("Page Next").clicked() {
+                        action = Some("Page Next".to_string());
+                    }
+                });
+                ui.separator();
+                ui.monospace(format!(
+                    "Page      {}  {}",
+                    self.snapshot.desk.page, self.snapshot.desk.page_name
+                ));
+                ui.monospace(format!(
+                    "Grand     {:.0}%",
+                    self.snapshot.desk.grand * 100.0
+                ));
+                ui.monospace(format!("Rate      {:.0}%", self.snapshot.desk.rate * 100.0));
+                ui.monospace(format!("Tempo     {:.1} BPM", self.snapshot.desk.tempo));
+                ui.monospace(format!("Selected  {}", self.snapshot.desk.selection.len()));
+                ui.monospace(format!("Blind     {}", yes_no(self.snapshot.desk.blind)));
+                ui.monospace(format!("Blackout  {}", yes_no(self.snapshot.desk.blackout)));
+            });
         if let Some(action) = action {
             self.token(&action);
         }
@@ -681,7 +711,7 @@ impl Desktop {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for playback in &self.snapshot.playing {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.monospace(format!("{:<18}", playback.target));
                         ui.monospace(format!("{:<10}", playback.cue));
                         ui.monospace(format!("{:>4.0}%", playback.progress * 100.0));
@@ -751,16 +781,21 @@ impl Desktop {
     /// A command prompt and the last result, for the Command Line window.
     fn command_line(&mut self, ui: &mut Ui) {
         self.command_prompt(ui);
-        if let Some(echo) = self.model.last_echo() {
-            ui.monospace(RichText::new(format!("> {echo}")).color(Color32::from_gray(140)));
-        }
-        let colour = if self.model.error { DANGER } else { MUTED };
-        ui.monospace(RichText::new(&self.model.message).color(colour));
-        ui.label(
-            RichText::new("Please or Enter runs the line · Escape clears it")
-                .small()
-                .color(MUTED),
-        );
+        ScrollArea::vertical()
+            .id_salt("command-line-output")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if let Some(echo) = self.model.last_echo() {
+                    ui.monospace(RichText::new(format!("> {echo}")).color(Color32::from_gray(140)));
+                }
+                let colour = if self.model.error { DANGER } else { MUTED };
+                ui.monospace(RichText::new(&self.model.message).color(colour));
+                ui.label(
+                    RichText::new("Please or Enter runs the line · Escape clears it")
+                        .small()
+                        .color(MUTED),
+                );
+            });
     }
 
     fn command_history(&mut self, ui: &mut Ui) {
@@ -820,12 +855,18 @@ impl Desktop {
 
     /// The one prompt both command windows use: Please or Enter submits
     /// through `Model::submit`, so its echo and history match the terminal's.
+    /// In a narrow tile the prefix is dropped and the button shrinks so the
+    /// input and Please still fit side by side.
     fn command_prompt(&mut self, ui: &mut Ui) {
         let mut submit = false;
+        let compact = ui.available_width() < 240.0;
         ui.horizontal(|ui| {
-            ui.monospace(RichText::new("openlight>").color(ACCENT));
+            if !compact {
+                ui.monospace(RichText::new("openlight>").color(ACCENT));
+            }
             // Leave room for the key that runs the line.
-            let width = (ui.available_width() - 76.0).max(80.0);
+            let reserve = if compact { 56.0 } else { 76.0 };
+            let width = (ui.available_width() - reserve).max(24.0);
             let response = ui.add(
                 TextEdit::singleline(&mut self.model.input)
                     .desired_width(width)
@@ -837,7 +878,14 @@ impl Desktop {
                 self.focus_command = false;
             }
             submit = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            if ui.button("Please").on_hover_text("Run the line").clicked() {
+            let clicked = if compact {
+                ui.small_button("Please")
+                    .on_hover_text("Run the line")
+                    .clicked()
+            } else {
+                ui.button("Please").on_hover_text("Run the line").clicked()
+            };
+            if clicked {
                 submit = true;
             }
         });
@@ -924,7 +972,7 @@ mod tests {
 
     #[test]
     fn frozen_columns_end_where_the_parameters_start() {
-        let layout = SheetLayout::new(&[SHEET_PARAM_WIDTH, 80.0]);
+        let layout = SheetLayout::new(&[SHEET_PARAM_WIDTH, 80.0], SHEET_NAME_WIDTH);
         assert_eq!(layout.frozen_width, 314.0);
         assert_eq!(layout.param_x, [314.0, 400.0]);
         assert_eq!(layout.total_width, 480.0);
@@ -932,9 +980,22 @@ mod tests {
 
     #[test]
     fn an_empty_sheet_keeps_the_frozen_columns_wide_enough() {
-        let layout = SheetLayout::new(&[]);
+        let layout = SheetLayout::new(&[], SHEET_NAME_WIDTH);
         assert_eq!(layout.total_width, layout.frozen_width);
         assert!(layout.param_x.is_empty());
+    }
+
+    #[test]
+    fn a_narrow_sheet_shrinks_the_name_column_to_show_a_parameter() {
+        assert_eq!(sheet_name_width(440.0), SHEET_NAME_WIDTH);
+        assert_eq!(sheet_name_width(308.0), 98.0);
+        assert_eq!(sheet_name_width(100.0), SHEET_NAME_MIN_WIDTH);
+        let layout = SheetLayout::new(&[SHEET_PARAM_WIDTH], sheet_name_width(308.0));
+        assert_eq!(layout.frozen_width, 232.0);
+        assert!(
+            layout.param_x[0] + SHEET_PARAM_WIDTH <= 308.0,
+            "one parameter column fits beside the frozen columns"
+        );
     }
 
     #[test]

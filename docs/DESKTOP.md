@@ -13,7 +13,11 @@ A 1440×900 window that opens on an empty **Screen 1**: a dark screen, the
 top bar, control rail or global command line. Clicking empty canvas opens the
 **Add Window** picker at that point, with category tabs and a tile for every
 window kind; choosing a tile places that window at the clicked cell and closes
-the picker.
+the picker. A window starts at its default size. If the clicked cell cannot
+hold that rectangle, the workspace tries smaller sizes down to the window's
+minimum, largest area first, so a small free gap can still hold the window. When
+the clicked cell cannot hold even the minimum, the window goes to the best free
+rectangle elsewhere.
 
 What remains is the workspace model and the window tile. A placed window draws
 its frame, title bar, `×` close button and lower-right resize grip; it can be
@@ -23,7 +27,13 @@ body fill, so its footprint is visible on the dark canvas. Layout is session
 state: it starts blank on every launch and is not saved into the show or desk.
 The 19 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
-tested, so the add flow has a model to call rather than one to invent.
+tested, so the add flow has a model to call rather than one to invent. Most
+windows shrink to 2 × 2 cells, the Command Line, Running Playbacks and Status
+to 2 × 1, the Sequence Sheet to 3 × 2, and the Fixture Sheet and Encoder Bar to
+4 × 2. A long title truncates before the close button, the command prompt drops
+its prefix and shrinks its Please button in a narrow tile, the Fixture Sheet
+narrows its Name column to keep a parameter column visible, and the Patch footer
+and list panes scroll or resize so their controls stay reachable.
 
 Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
 `listings.sheet_table`, the patch table from `listings.sheet` and
@@ -71,7 +81,7 @@ and Patch columns are painted over the scrolling body, so both stay in view
 while the rig is panned in either direction.
 
 The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
-cells) that can be resized down to 6 × 2, dragged and closed like any window.
+cells) that can be resized down to 4 × 2, dragged and closed like any window.
 Every frame it recomputes its layout from the pane rectangle, so the eight
 feature tabs (Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers) and
 the four display boxes fill the tile at any size. The active tab belongs to that
@@ -80,8 +90,11 @@ for the current selection, with columns in Fixture Sheet desk order and
 fixtures in selection order, showing a parameter only when every selected
 fixture has it; unused boxes are greyed out.
 A moving wash therefore shows Dimmer alone on Dimmer, Pan and Tilt on Position,
-Red through White on Color, and its beam parameters on Beam; Focus, Control and
-Shapers stay greyed unless the profiles declare those pools. Each active box
+Red through White on Color, Zoom and Focus on Focus, and Strobe on Beam. The
+Focus and Beam pools are fixed by standard attribute name: Zoom and Focus go to
+Focus, while shutter, strobe, iris, prism, frost and beam controls stay on Beam
+whatever a profile's own feature label says. Control and Shapers stay greyed
+until a profile declares those pools. Each active box
 shows the parameter name, a virtual wheel and the value in the attribute's own
 terms (`0°`, `50%`, `Gobo 1`, or `Mixed` when the selection differs). Scrolling
 over the box or dragging the wheel sends the existing `At <attribute>

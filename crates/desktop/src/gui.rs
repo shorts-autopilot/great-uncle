@@ -332,10 +332,17 @@ impl Desktop {
                     drag_start = header.interact_pointer_pos();
                 }
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(window.kind.title())
-                            .strong()
-                            .color(Color32::from_rgb(222, 226, 233)),
+                    // Reserve room for the close button first; a narrow window
+                    // truncates a long title instead of pushing the × away.
+                    let title_width = (ui.available_width() - 24.0).max(0.0);
+                    ui.add_sized(
+                        [title_width, 18.0],
+                        egui::Label::new(
+                            RichText::new(window.kind.title())
+                                .strong()
+                                .color(Color32::from_rgb(222, 226, 233)),
+                        )
+                        .truncate(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
@@ -636,6 +643,46 @@ mod tests {
                 "{rig} fixtures: {rig_ms:.1} ms build against {:?}",
                 viewer_snapshot_floors(rig).1
             );
+        }
+    }
+
+    #[test]
+    fn every_pane_draws_at_its_minimum_size() {
+        use std::path::Path;
+
+        use eframe::egui::{Context, RawInput};
+        use openlight_app::{App, AppOptions, JournalChoice};
+
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/fixtures");
+        let app = App::load(AppOptions {
+            library: Some(library),
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .expect("the bundled library loads");
+        let ctx = Context::default();
+        let mut desktop = Desktop::for_test(app);
+        for size in [Vec2::new(960.0, 600.0), Vec2::new(1440.0, 900.0)] {
+            for kind in WindowKind::ALL {
+                desktop.model.workspace.clear();
+                let id = desktop
+                    .model
+                    .add_window_at(kind, Some((0, 0)))
+                    .expect("the minimum window fits the screen");
+                let (width, height) = kind.min_size();
+                assert!(
+                    desktop.model.workspace.resize(id, width, height),
+                    "{kind:?} resizes to its minimum"
+                );
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..RawInput::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    desktop.workspace_panel(ctx);
+                });
+            }
         }
     }
 }

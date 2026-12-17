@@ -281,8 +281,8 @@ owned vector.
   turns; orbit clamps and never translates; two cameras stay independent.
 - **geometry** — beam direction at centre and with pan/tilt; floor distance and
   radius; no beam at floor level; no pool for an upward beam; elliptical pool.
-- **workspace** — 18 kinds, no duplicates, `3D Viewer` first alphabetically and
-  present in Common and Tools, default 8 × 6 and minimum 4 × 3.
+- **workspace** — 19 kinds, no duplicates, `3D Viewer` first alphabetically and
+  present in Common and Tools, default 8 × 6 and minimum 2 × 2.
 - **existing suite** — every other pane, command and format test stays green.
 - **performance** — an ignored measurement prints full and rig-only snapshot
   timings at 500 and 4 096 fixtures.

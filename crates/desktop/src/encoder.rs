@@ -285,8 +285,8 @@ mod tests {
         ]
     }
 
-    /// One moving-wash row with every feature pool the bar has a tab for,
-    /// except the real `Focus` pool (its Focus attribute belongs to Beam).
+    /// One moving-wash row with every feature pool the bar has a tab for:
+    /// Zoom and Focus in the Focus pool, and Strobe in the Beam pool.
     fn one_fixture_table() -> SheetTable {
         let sets = gogo_sets();
         let gobo = discrete("Open", 0, &sets);
@@ -300,8 +300,8 @@ mod tests {
                 column("ColorAdd_B", "Blue", "Color"),
                 column("ColorAdd_W", "White", "Color"),
                 column("Gobo", "Gobo", "Gobo"),
-                column("Zoom", "Zoom", "Beam"),
-                column("Focus", "Focus", "Beam"),
+                column("Zoom", "Zoom", "Focus"),
+                column("Focus", "Focus", "Focus"),
                 column("Strobe", "Strobe", "Beam"),
             ],
             rows: vec![SheetTableRow {
@@ -378,10 +378,23 @@ mod tests {
             .flatten()
             .map(|slot| slot.label.as_str())
             .collect();
-        assert_eq!(labels, ["Zoom", "Focus", "Strobe"]);
-        assert!(beam[3].is_none());
+        assert_eq!(labels, ["Strobe"], "Beam holds the shutter and strobe pool");
+        assert!(beam[1..].iter().all(Option::is_none));
 
-        for tab in [EncoderTab::Focus, EncoderTab::Control, EncoderTab::Shapers] {
+        let focus = encoder_slots(&table, &[1], EncoderTab::Focus);
+        let labels: Vec<&str> = focus
+            .iter()
+            .flatten()
+            .map(|slot| slot.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            ["Zoom", "Focus"],
+            "Zoom and Focus share the Focus tab"
+        );
+        assert!(focus[2..].iter().all(Option::is_none));
+
+        for tab in [EncoderTab::Control, EncoderTab::Shapers] {
             let slots = encoder_slots(&table, &[1], tab);
             assert!(
                 slots.iter().all(Option::is_none),
@@ -533,6 +546,28 @@ mod tests {
 
         let snapshot = app.snapshot();
         assert_eq!(snapshot.desk.selection, [1]);
+        let focus = encoder_slots(
+            &snapshot.listings.sheet_table,
+            &snapshot.desk.selection,
+            EncoderTab::Focus,
+        );
+        let focus_labels: Vec<&str> = focus
+            .iter()
+            .flatten()
+            .map(|slot| slot.label.as_str())
+            .collect();
+        assert_eq!(focus_labels, ["Zoom", "Focus"]);
+        let beam = encoder_slots(
+            &snapshot.listings.sheet_table,
+            &snapshot.desk.selection,
+            EncoderTab::Beam,
+        );
+        let beam_labels: Vec<&str> = beam
+            .iter()
+            .flatten()
+            .map(|slot| slot.label.as_str())
+            .collect();
+        assert_eq!(beam_labels, ["Strobe"]);
         let position = encoder_slots(
             &snapshot.listings.sheet_table,
             &snapshot.desk.selection,
@@ -627,6 +662,28 @@ mod tests {
             .unwrap();
         app.execute("Fixture 2").unwrap();
         let snapshot = app.snapshot();
+        let focus = encoder_slots(
+            &snapshot.listings.sheet_table,
+            &snapshot.desk.selection,
+            EncoderTab::Focus,
+        );
+        let focus_labels: Vec<&str> = focus
+            .iter()
+            .flatten()
+            .map(|slot| slot.label.as_str())
+            .collect();
+        assert_eq!(focus_labels, ["Zoom", "Focus"]);
+        let beam = encoder_slots(
+            &snapshot.listings.sheet_table,
+            &snapshot.desk.selection,
+            EncoderTab::Beam,
+        );
+        let beam_labels: Vec<&str> = beam
+            .iter()
+            .flatten()
+            .map(|slot| slot.label.as_str())
+            .collect();
+        assert_eq!(beam_labels, ["Prism"], "the spot's Beam page holds Prism");
         let gobo = encoder_slots(
             &snapshot.listings.sheet_table,
             &snapshot.desk.selection,

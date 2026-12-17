@@ -324,8 +324,9 @@ pub struct SheetTable {
 
 impl SheetTable {
     /// Build the grid from sheet rows: the union of their attributes, ordered
-    /// by palette pool (intensity, position, colour, gobo, beam, then the rest)
-    /// and, inside a pool, by the order the rig first declares them.
+    /// by palette pool (intensity, position, colour, gobo, beam, focus,
+    /// control, shapers, then the rest) and, inside a pool, by the order the
+    /// rig first declares them.
     pub fn from_rows(rows: &[SheetRow]) -> Self {
         let mut columns: Vec<SheetColumn> = Vec::new();
         for row in rows {
