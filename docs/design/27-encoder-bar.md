@@ -79,7 +79,7 @@ ordinary workspace window with the normal move, resize and close behaviour.
   highlight remain in the rendered path. A discrete channel's `current_set`
   follows the base level so an effect cannot move the wheel's set. The Fixture
   Sheet continues to read `text` and is unchanged.
-- **Feature pools** — `palette::pool_for` routes standard Zoom and Focus
+- **Feature pools** — `preset::pool_for` routes standard Zoom and Focus
   attributes to Focus and Shutter, Strobe, Iris, Prism, Frost and Beam
   attributes to Beam regardless of a profile's own feature label. The built-in
   moving wash and moving spot profiles declare Zoom and Focus as Focus. Fixture
@@ -144,7 +144,7 @@ ordinary workspace window with the normal move, resize and close behaviour.
   layouts.
 - The Patch window's encoder-invert flags remain stored show data and are not
   applied to the virtual wheel yet.
-- No edit of the Fixture Sheet, no palettes or presets created by the bar, no
+- No edit of the Fixture Sheet, no presets or presets created by the bar, no
   undo history changes, no new command and no show or desk format change.
 
 ## Risks

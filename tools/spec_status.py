@@ -149,7 +149,7 @@ PHASE1 = {
     ),
 }
 
-# Phase 2 — palettes, cues, sequences and executor faders (docs/PHASE2.md).
+# Phase 2 — presets, cues, sequences and executor faders (docs/PHASE2.md).
 PHASE2 = {
     **expand(
         "PRESETS",
@@ -354,7 +354,7 @@ COMMAND_KEYWORDS = {
     "effects", "executor", "executors", "fade", "filter", "filters", "fixture",
     "fixtures", "flash", "follow", "fps", "full", "gdtf", "go", "grand", "group",
     "groups", "help", "home", "import", "in", "load", "lock", "master", "masters",
-    "mib", "mode", "new", "off", "on", "output", "palette", "palettes", "patch",
+    "mib", "mode", "new", "off", "on", "output", "preset", "presets", "patch",
     "page", "pages", "pause", "percent", "rate", "redo", "release",
     "remove", "save", "sequence",
     "sequences", "sheet", "show", "size", "solo", "spread", "stagger", "start",

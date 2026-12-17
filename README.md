@@ -16,13 +16,13 @@ profiles that you supply.
 |---|---|---|
 | 0 | Manual crawl → feature specification | done — see [`spec/REPORT.md`](spec/REPORT.md) |
 | 1 | Engine, show file, command line, DMX output | done — see [`docs/PHASE1.md`](docs/PHASE1.md) |
-| 2 | Palettes, cues, sequences, executor faders | done — see [`docs/PHASE2.md`](docs/PHASE2.md) |
+| 2 | Presets, cues, sequences, executor faders | done — see [`docs/PHASE2.md`](docs/PHASE2.md) |
 | 3 | Groups, worlds, filters, masters, effects | done — see [`docs/PHASE3.md`](docs/PHASE3.md) |
 | 4 | Timecode, move-in-black, undo, first UI shell | done — see [`docs/PHASE4.md`](docs/PHASE4.md) |
 | 5+ | desk state, output, journal, blackout/lock, cues, timing, home, cue editing, viewing, 16-bit, patch tools, effects, external timecode, remote, MVR, fixture builder, macros/CLI, release readiness, desktop GUI, window workspace | done — all eighteen roadmap designs and the follow-up window workspace built; the window UI is canvas-only while it is rebuilt on the operator's direction; see [`docs/PHASE5.md`](docs/PHASE5.md) |
 
 It is a console with a command line, a full-screen terminal shell, a script
-runner and four output transports. You can program, store palettes and cues, run
+runner and four output transports. You can program, store presets and cues, run
 a cue list from an executor fader, address the rig through groups, fence it off
 with worlds and filters, scale it with grand, rate and group masters, animate it
 with effects — several attributes per effect, each with its own size and phase,
@@ -74,7 +74,7 @@ listing that shows every band and where the wheel currently lands. Patching a
 whole rig no longer means typing every address: `Clone Fixture 1 At 1.101 Count
 8` copies a fixture across a universe atomically, `Patch Check` reports overlaps,
 gaps and footprint overflow, and `Patch Import` / `Report Patch` round-trip the
-patch through a spreadsheet. `Report Cues`, `Report Palettes`, `Report Status`
+patch through a spreadsheet. `Report Cues`, `Report Presets`, `Report Status`
 and `Report Show` write the listings as files, and `--check` runs the patch
 check for CI. A native window (`cargo run -p openlight-desktop --features gui`)
 opens on the empty 12 × 8 canvas: the top bar, control rail and global command
@@ -103,7 +103,7 @@ tests and the MSRV job need no display.
 ## Quick start
 
 ```bash
-cargo test --workspace            # 708 tests, no hardware needed
+cargo test --workspace            # 710 tests, no hardware needed
 cargo run -p openlight-console    # interactive console
 cargo run -p openlight-console -- --ui   # full-screen terminal shell
 cargo run -p openlight-desktop --features gui   # native window
@@ -225,7 +225,7 @@ cargo run -p openlight-console -- \
   --frames 20 --trace
 ```
 
-Store a palette and two cues, then run them from a fader at 75%:
+Store a preset and two cues, then run them from a fader at 75%:
 
 ```bash
 cargo run -p openlight-console -- \
@@ -241,7 +241,7 @@ Universe 1: 120 frames, last frame 513 bytes, start code 0x00, 6 non-zero slots
 ```
 
 `BF` is a 100% dimmer through the 75% master fader, `FF` is red and `4D` is the
-30% blue stored in the palette.
+30% blue stored in the preset.
 
 Address four fixtures through a group, fence two off with a world, program
 through an intensity filter, scale the rig with masters and pulse it with an
@@ -385,7 +385,7 @@ cargo run -p openlight-console -- --output 1=enttec:/dev/ttyUSB0
 
 ```
 crates/dmx/       DMX512 transports: virtual, generic serial, ENTTEC, uDMX, input readers
-crates/engine/    show file, fixture types, GDTF import, commands, levels, palettes,
+crates/engine/    show file, fixture types, GDTF import, commands, levels, presets,
                   playback, pools (groups/worlds/filters), effects, render,
                   output runtime, structured listings
 crates/app/       wiring shared by every front end: load, recover, runtime, snapshots
@@ -401,7 +401,7 @@ docs/             per-phase design notes
 
 - [`docs/PHASE1.md`](docs/PHASE1.md) — engine, show file, command line, output
   transports, test evidence, known limitations.
-- [`docs/PHASE2.md`](docs/PHASE2.md) — programmer vs playback, tracking, palettes,
+- [`docs/PHASE2.md`](docs/PHASE2.md) — programmer vs playback, tracking, presets,
   cues, sequences, executor faders, show format v2, limitations.
 - [`docs/PHASE3.md`](docs/PHASE3.md) — groups, worlds and filters, grand/rate/group
   masters, effects, show format v3, limitations.

@@ -11,7 +11,7 @@
 //! levels as parameter columns.
 //!
 //! Nothing here is persisted. The written values are ordinary programmer
-//! levels, which cues, palettes, undo and the journal already understand.
+//! levels, which cues, presets, undo and the journal already understand.
 
 use crate::fixture_type::{Channel, ChannelFunction, Mode, SetSelector};
 

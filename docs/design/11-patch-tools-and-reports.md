@@ -90,7 +90,7 @@ produce:
 |---|---|
 | `Patch` | the clone/check table above (CSV) |
 | `Cues [<sequence>]` | `Sequence` listing lines (CSV for data, text otherwise) |
-| `Palettes` | `Palette` listing |
+| `Presets` | `Preset` listing |
 | `Status` | `Status` output |
 | `Show` | every listing in order, as one Markdown document |
 

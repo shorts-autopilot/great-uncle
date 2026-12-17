@@ -1,15 +1,15 @@
-//! Typed palettes (preset pools).
+//! Typed presets (preset pools).
 //!
-//! A palette stores one value per attribute per **fixture type**, grouped by a
+//! A preset stores one value per attribute per **fixture type**, grouped by a
 //! feature pool (`Dimmer`, `Color`, `Position`, …). Grouping by type keeps a
-//! palette honest: a colour stored on a wash is not silently applied to a
+//! preset honest: a colour stored on a wash is not silently applied to a
 //! profile spot with a different colour system.
 //!
 //! Pool names come from the fixture type's own GDTF `Feature` (the part before
 //! the first dot), falling back to the standard attribute name prefixes. The
 //! desk taxonomy fixes Zoom and Focus in the Focus pool and shutter, strobe,
 //! iris, prism, frost and beam attributes in the Beam pool even when a profile
-//! calls them something else, so the Focus and Beam tabs and palettes stay
+//! calls them something else, so the Focus and Beam tabs and presets stay
 //! consistent. Names are matched case-insensitively and never invented for a
 //! fixture type.
 
@@ -25,11 +25,11 @@ use crate::show::{Fixture, Show};
 pub const OTHER_POOL: &str = "Other";
 
 /// Fixture type key → attribute → normalised level.
-pub type PaletteValues = BTreeMap<String, BTreeMap<String, f64>>;
+pub type PresetValues = BTreeMap<String, BTreeMap<String, f64>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Palette {
+pub struct Preset {
     /// Feature pool, e.g. `Color`.
     pub feature: String,
     pub number: u16,
@@ -37,10 +37,10 @@ pub struct Palette {
     pub name: String,
     /// Fixture type key → attribute → normalised level.
     #[serde(default)]
-    pub values: PaletteValues,
+    pub values: PresetValues,
 }
 
-impl Palette {
+impl Preset {
     /// `Color 1`, the identity used in listings and messages.
     pub fn label(&self) -> String {
         format!("{} {}", self.feature, self.number)
@@ -155,20 +155,20 @@ fn canonical_pool(name: &str) -> String {
 ///
 /// Returns the canonical pool name and `type key → attribute → level`. Every
 /// attribute of the pool that a selected mode contains is captured, including
-/// attributes that are currently at 0: a colour palette stores all of RGB.
+/// attributes that are currently at 0: a colour preset stores all of RGB.
 pub fn capture(
     show: &Show,
     programmer: &Levels,
     targets: &[u16],
     feature: &str,
-) -> Result<(String, PaletteValues), String> {
+) -> Result<(String, PresetValues), String> {
     let requested = feature.trim();
     if requested.is_empty() {
-        return Err("a palette needs a feature pool, e.g. `Color`".to_string());
+        return Err("a preset needs a feature pool, e.g. `Color`".to_string());
     }
 
     let mut pool_name: Option<String> = None;
-    let mut values = PaletteValues::new();
+    let mut values = PresetValues::new();
     let mut available: BTreeSet<String> = BTreeSet::new();
 
     for number in targets {
@@ -212,13 +212,13 @@ pub fn capture(
     }
 }
 
-/// Values this palette gives one fixture, limited to attributes its mode has.
-pub fn resolve(palette: &Palette, show: &Show, fixture: &Fixture) -> BTreeMap<String, f64> {
+/// Values this preset gives one fixture, limited to attributes its mode has.
+pub fn resolve(preset: &Preset, show: &Show, fixture: &Fixture) -> BTreeMap<String, f64> {
     let mut resolved = BTreeMap::new();
     let Ok((fixture_type, mode)) = show.mode_for(fixture) else {
         return resolved;
     };
-    let Some(values) = palette.values_for(&fixture_type.key()) else {
+    let Some(values) = preset.values_for(&fixture_type.key()) else {
         return resolved;
     };
     for (attribute, level) in values {
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
     use crate::test_support::{demo_fixture_type, demo_show};
 
-    fn sample_palette(values: &[(&str, &str, f64)]) -> Palette {
+    fn sample_preset(values: &[(&str, &str, f64)]) -> Preset {
         let mut values_by_type: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
         for (type_key, attribute, level) in values {
             values_by_type
@@ -242,7 +242,7 @@ mod tests {
                 .or_default()
                 .insert((*attribute).to_string(), *level);
         }
-        Palette {
+        Preset {
             feature: "Color".into(),
             number: 1,
             name: "Warm".into(),
@@ -329,11 +329,11 @@ mod tests {
     #[test]
     fn resolve_keeps_only_attributes_the_mode_has() {
         let show = demo_show();
-        let palette = sample_palette(&[("OpenLight Demo Wash", "ColorAdd_R", 1.0)]);
-        let values = resolve(&palette, &show, &show.fixtures[0]);
+        let preset = sample_preset(&[("OpenLight Demo Wash", "ColorAdd_R", 1.0)]);
+        let values = resolve(&preset, &show, &show.fixtures[0]);
         assert_eq!(values.get("ColorAdd_R"), Some(&1.0));
 
-        let foreign = sample_palette(&[("Other Fixture", "ColorAdd_R", 1.0)]);
+        let foreign = sample_preset(&[("Other Fixture", "ColorAdd_R", 1.0)]);
         assert!(resolve(&foreign, &show, &show.fixtures[0]).is_empty());
     }
 }

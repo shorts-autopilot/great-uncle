@@ -89,7 +89,7 @@ framework" is the decision most expensive to reverse.
 |---|---|---|
 | Sheet | one row per fixture: name, FID, patch and one column per parameter the show uses, with its current value in the attribute's own terms | read-only |
 | Playback | sequences, cues with trigger/timing, executor faders | `Go`, `Back`, `Pause`, `Release`, fader drag, flash |
-| Pools | palettes, groups, worlds, filters, effects | apply, activate, delete |
+| Pools | presets, groups, worlds, filters, effects | apply, activate, delete |
 | Timecode | tracks, events, markers, playhead | start/stop/locate, add event |
 | Status | universes, rates, errors, journal, blind/blackout/lock | blackout, lock |
 | 3D Viewer | `listings.rig`, one row per fixture with position and look | dolly, pan and orbit the camera; read-only stage |

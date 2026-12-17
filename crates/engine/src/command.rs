@@ -15,7 +15,7 @@
 //! Color Hsb 30 100 50 | Color 3200K       set a colour by HSB or temperature
 //! Fixture 1 Color Red | Group 1 Color Red one fixture or a group
 //! Color                                   list the selection's colours
-//! At Palette Color 3                      apply a palette to the selection
+//! At Preset Color 3                      apply a preset to the selection
 //! Full | Off                              apply to the current selection
 //! Clear | Clear Values | Clear All
 //! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"] [Name "Robin 1"]
@@ -25,7 +25,7 @@
 //! Clone Fixture 1 At 1.101 [Count 8] [Step 4]  copy a fixture across the rig
 //! Patch Check                             overlaps, gaps and overflow
 //! Patch Import "rig.csv"                  replace the patch from a spreadsheet
-//! Report Patch|Cues|Palettes|Status|Show [<sequence>] "file"
+//! Report Patch|Cues|Presets|Status|Show [<sequence>] "file"
 //! Import Gdtf "file.gdtf"
 //! Import Mvr "rig.mvr"
 //! Import Type "profile.olft"
@@ -38,8 +38,8 @@
 //! Macro 1 "cue" Blackout; Wait 2; Blackout Off
 //! Macro 1 Add "Store Cue 1" / Macro 1 Delete / Macro [1] / Macro 1 Run
 //! New [Show] ["name"]
-//! Store Palette <Feature> <n> ["name"]    capture the programmer
-//! Delete Palette <Feature> <n> | Palette
+//! Store Preset <Feature> <n> ["name"]    capture the programmer
+//! Delete Preset <Feature> <n> | Preset
 //! Store Cue 1 ["name"] [Fade 2] [Delay 0.5] [Mib [On|Off]] [Sequence 2]
 //! Store Cue 1 Merge | Replace           merge into the cue, or hold only the programmer
 //! Store Cue 2 Follow 1.5 | Time 0.5      automatic triggers
@@ -134,11 +134,11 @@ pub enum Level {
     Full,
 }
 
-/// Where a level comes from: a literal, or a palette in a feature pool.
+/// Where a level comes from: a literal, or a preset in a feature pool.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LevelSource {
     Level(Level),
-    Palette { feature: String, number: u16 },
+    Preset { feature: String, number: u16 },
 }
 
 /// A trigger as written on the command line: `Go`, `Follow 1.5` or `Time 2`.
@@ -175,7 +175,7 @@ pub enum PlaybackRef {
 pub enum ReportKind {
     Patch,
     Cues,
-    Palettes,
+    Presets,
     Status,
     Show,
 }
@@ -372,16 +372,16 @@ pub enum Command {
     New {
         name: Option<String>,
     },
-    StorePalette {
+    StorePreset {
         feature: String,
         number: u16,
         name: Option<String>,
     },
-    DeletePalette {
+    DeletePreset {
         feature: String,
         number: u16,
     },
-    ListPalettes,
+    ListPresets,
     StoreCue {
         sequence: u16,
         number: f64,
@@ -801,7 +801,7 @@ impl Command {
             Command::Help
             | Command::Status
             | Command::Sheet
-            | Command::ListPalettes
+            | Command::ListPresets
             | Command::ListSequences { .. }
             | Command::ListExecutors { .. }
             | Command::ListPages
@@ -1174,7 +1174,7 @@ const RESERVED: &[&str] = &[
     "at",
     "full",
     "off",
-    "palette",
+    "preset",
     "executor",
     "page",
     "pages",
@@ -1298,7 +1298,7 @@ impl Parser<'_> {
 
     /// True when `Position` is followed by exactly three signed numbers.
     ///
-    /// `Position` is also a palette feature and can be a channel attribute, so
+    /// `Position` is also a preset feature and can be a channel attribute, so
     /// the bare form (`Fixture 1 Position`) and the one-number set form
     /// (`Fixture 1 Position 2`) must keep their old meaning. Only the
     /// unambiguous three-coordinate form is placement.
@@ -1561,9 +1561,9 @@ impl Parser<'_> {
             self.expect_end()?;
             return Ok(Command::Release { target });
         }
-        if word.eq_ignore_ascii_case("palette") || word.eq_ignore_ascii_case("palettes") {
+        if word.eq_ignore_ascii_case("preset") || word.eq_ignore_ascii_case("presets") {
             self.expect_end()?;
-            return Ok(Command::ListPalettes);
+            return Ok(Command::ListPresets);
         }
         if word.eq_ignore_ascii_case("cue") {
             return self.cue_command();
@@ -2317,7 +2317,7 @@ impl Parser<'_> {
         }
     }
 
-    /// A positive whole number such as a palette, sequence or executor number.
+    /// A positive whole number such as a preset, sequence or executor number.
     fn whole_number(&mut self, what: &str) -> Result<u16, CommandError> {
         match self.bump() {
             Some(Token::Number(raw)) => {
@@ -2380,27 +2380,27 @@ impl Parser<'_> {
             }
             Some(other) => Err(CommandError::with_hint(
                 format!("expected a level, got {other}"),
-                "use a percentage from 0 to 100, `Full`, or `Palette <Feature> <n>`",
+                "use a percentage from 0 to 100, `Full`, or `Preset <Feature> <n>`",
             )),
             None => Err(CommandError::with_hint(
                 "expected a level",
-                "use a percentage from 0 to 100, `Full`, or `Palette <Feature> <n>`",
+                "use a percentage from 0 to 100, `Full`, or `Preset <Feature> <n>`",
             )),
         }
     }
 
-    /// `[<Attribute>] <level>` or `[<Attribute>] Palette <Feature> <n>`.
+    /// `[<Attribute>] <level>` or `[<Attribute>] Preset <Feature> <n>`.
     fn level_source(&mut self) -> Result<(Option<String>, LevelSource), CommandError> {
-        if self.eat_word("palette") {
-            let feature = self.name_token("palette feature")?;
-            let number = self.whole_number("palette number")?;
-            return Ok((None, LevelSource::Palette { feature, number }));
+        if self.eat_word("preset") {
+            let feature = self.name_token("preset feature")?;
+            let number = self.whole_number("preset number")?;
+            return Ok((None, LevelSource::Preset { feature, number }));
         }
         let attribute = self.optional_attribute();
-        if self.eat_word("palette") {
-            let feature = self.name_token("palette feature")?;
-            let number = self.whole_number("palette number")?;
-            return Ok((attribute, LevelSource::Palette { feature, number }));
+        if self.eat_word("preset") {
+            let feature = self.name_token("preset feature")?;
+            let number = self.whole_number("preset number")?;
+            return Ok((attribute, LevelSource::Preset { feature, number }));
         }
         let level = self.level()?;
         Ok((attribute, LevelSource::Level(level)))
@@ -2410,7 +2410,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(Token::Word(word))
                 if !word.eq_ignore_ascii_case("full")
-                    && !word.eq_ignore_ascii_case("palette")
+                    && !word.eq_ignore_ascii_case("preset")
                     && !word.eq_ignore_ascii_case("off") =>
             {
                 let word = word.clone();
@@ -2427,13 +2427,13 @@ impl Parser<'_> {
         let kind = match name.to_ascii_lowercase().as_str() {
             "patch" => ReportKind::Patch,
             "cues" | "cue" => ReportKind::Cues,
-            "palettes" | "palette" => ReportKind::Palettes,
+            "presets" | "preset" => ReportKind::Presets,
             "status" => ReportKind::Status,
             "show" => ReportKind::Show,
             _ => {
                 return Err(CommandError::with_hint(
                     format!("unknown report kind `{name}`"),
-                    "use `Report Patch`, `Cues`, `Palettes`, `Status` or `Show`",
+                    "use `Report Patch`, `Cues`, `Presets`, `Status` or `Show`",
                 ))
             }
         };
@@ -3204,12 +3204,12 @@ impl Parser<'_> {
                 spread,
             });
         }
-        if self.eat_word("palette") {
-            let feature = self.name_token("palette feature")?;
-            let number = self.whole_number("palette number")?;
+        if self.eat_word("preset") {
+            let feature = self.name_token("preset feature")?;
+            let number = self.whole_number("preset number")?;
             let name = self.optional_name()?;
             self.expect_end()?;
-            return Ok(Command::StorePalette {
+            return Ok(Command::StorePreset {
                 feature,
                 number,
                 name,
@@ -3283,7 +3283,7 @@ impl Parser<'_> {
         }
         Err(CommandError::with_hint(
             "`Store` needs an object",
-            "`Store Palette <Feature> <n>` or `Store Cue <n>`",
+            "`Store Preset <Feature> <n>` or `Store Cue <n>`",
         ))
     }
 
@@ -3323,11 +3323,11 @@ impl Parser<'_> {
             self.expect_end()?;
             return Ok(Command::DeleteTimecode { number });
         }
-        if self.eat_word("palette") {
-            let feature = self.name_token("palette feature")?;
-            let number = self.whole_number("palette number")?;
+        if self.eat_word("preset") {
+            let feature = self.name_token("preset feature")?;
+            let number = self.whole_number("preset number")?;
             self.expect_end()?;
-            return Ok(Command::DeletePalette { feature, number });
+            return Ok(Command::DeletePreset { feature, number });
         }
         if self.eat_word("cue") {
             let number = self.cue_number()?;
@@ -3343,7 +3343,7 @@ impl Parser<'_> {
         }
         Err(CommandError::with_hint(
             "`Delete` needs an object",
-            "`Delete Palette <Feature> <n>` or `Delete Cue <n>`",
+            "`Delete Preset <Feature> <n>` or `Delete Cue <n>`",
         ))
     }
 
@@ -4134,7 +4134,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_attributes_and_palettes() {
+    fn parses_attributes_and_presets() {
         assert_eq!(
             command("Fixture 1 At ColorAdd_R 40"),
             Command::SetLevel {
@@ -4152,11 +4152,11 @@ mod tests {
             }
         );
         assert_eq!(
-            command("Fixture 1 Thru 2 At Palette Color 3"),
+            command("Fixture 1 Thru 2 At Preset Color 3"),
             Command::SetLevel {
                 fixtures: Some(vec![1, 2]),
                 attribute: None,
-                source: LevelSource::Palette {
+                source: LevelSource::Preset {
                     feature: "Color".into(),
                     number: 3
                 }
@@ -4175,8 +4175,8 @@ mod tests {
     #[test]
     fn parses_store_and_delete_objects() {
         assert_eq!(
-            command(r#"Store Palette Color 2 "Deep Blue""#),
-            Command::StorePalette {
+            command(r#"Store Preset Color 2 "Deep Blue""#),
+            Command::StorePreset {
                 feature: "Color".into(),
                 number: 2,
                 name: Some("Deep Blue".into()),
@@ -4357,8 +4357,8 @@ mod tests {
             }
         );
         assert_eq!(
-            command("Delete Palette Beam 1"),
-            Command::DeletePalette {
+            command("Delete Preset Beam 1"),
+            Command::DeletePreset {
                 feature: "Beam".into(),
                 number: 1
             }
@@ -4649,7 +4649,7 @@ mod tests {
             .message
             .contains("Sometimes"));
         assert!(error("Executor 1 Mode Wiggle").message.contains("Wiggle"));
-        assert!(error("Store Palette Color 0")
+        assert!(error("Store Preset Color 0")
             .message
             .contains("out of range"));
         assert!(error("Go Executor").message.contains("expected"));
@@ -4973,11 +4973,11 @@ mod tests {
             }
         );
         assert_eq!(
-            command("Group 2 At Palette Color 1"),
+            command("Group 2 At Preset Color 1"),
             Command::SetLevelGroup {
                 group: 2,
                 attribute: None,
-                source: LevelSource::Palette {
+                source: LevelSource::Preset {
                     feature: "Color".into(),
                     number: 1
                 }
@@ -5401,7 +5401,7 @@ mod tests {
             "Help",
             "Status",
             "Sheet",
-            "Palette",
+            "Preset",
             "Sequence",
             "Executor",
             "Group",

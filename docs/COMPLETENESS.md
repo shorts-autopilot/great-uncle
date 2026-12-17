@@ -11,8 +11,8 @@ This ledger records scope and implementation evidence; it does not claim that a 
 | Status | Rows | Meaning |
 |---|---|---|
 | implemented | 66 | Works and is covered by tests. |
-| in-progress | 102 | Part of the feature exists; the rest is deferred. |
-| not-started | 665 | Not built, or not designed yet. |
+| in-progress | 103 | Part of the feature exists; the rest is deferred. |
+| not-started | 664 | Not built, or not designed yet. |
 | out-of-scope | 390 | Not a feature of this product; reason recorded below. |
 | verified | 0 | Implemented and proven on hardware. |
 
@@ -31,7 +31,7 @@ Total: **1223 rows** from the Phase 0 crawl of the manual.
 | 1 | grandMA3 onPC | platform | 8 | 1 in-progress, 7 out-of-scope | The headless `openlight` binary is the onPC equivalent; vendor installer/OS rows are out of scope. |
 | 1 | Show File Handling | showfile | 6 | 2 in-progress, 4 implemented | Item 24 adds backups, templates, save-as and show-file operations; demo shows, history, description, automatic numbering, media export and the converter remain deferred. |
 | 1 | Workspace | ui/shell | 30 | 17 not-started, 5 in-progress, 4 implemented, 4 out-of-scope | Item 25 adds the user-defined window area; its chrome is stripped back while the UI is rebuilt. Encoder, calculator and theme windows remain. |
-| 2 | Command Syntax and Keywords | cmd | 427 | 368 not-started, 56 in-progress, 3 implemented | Parser-recognized keywords are in-progress; the rest need a row-by-row audit. |
+| 2 | Command Syntax and Keywords | cmd | 427 | 367 not-started, 57 in-progress, 3 implemented | Parser-recognized keywords are in-progress; the rest need a row-by-row audit. |
 | 1 | Windows, Views, and Menus | ui/windows | 16 | 9 not-started, 5 in-progress, 2 implemented | Windows/views/menus are item 18. |
 | 5 | Networking | session | 16 | 16 out-of-scope | Networked sessions and multi-user collaboration are outside the single-operator design. |
 | 1 | DMX In and Out | output | 6 | 1 in-progress, 1 implemented, 4 out-of-scope | Serial output, input and per-universe merge are built; Ethernet DMX and device-configuration import/export remain out of scope. |
@@ -152,7 +152,7 @@ Total: **1223 rows** from the Phase 0 crawl of the manual.
 | 1 | grandMA3 onPC | 0 | 1 | The headless `openlight` binary is the onPC equivalent; vendor installer/OS rows are out of scope. |
 | 1 | Show File Handling | 0 | 2 | Item 24 adds backups, templates, save-as and show-file operations; demo shows, history, description, automatic numbering, media export and the converter remain deferred. |
 | 1 | Workspace | 17 | 5 | Item 25 adds the user-defined window area; its chrome is stripped back while the UI is rebuilt. Encoder, calculator and theme windows remain. |
-| 2 | Command Syntax and Keywords | 368 | 56 | Parser-recognized keywords are in-progress; the rest need a row-by-row audit. |
+| 2 | Command Syntax and Keywords | 367 | 57 | Parser-recognized keywords are in-progress; the rest need a row-by-row audit. |
 | 1 | Windows, Views, and Menus | 9 | 5 | Windows/views/menus are item 18. |
 | 1 | DMX In and Out | 0 | 1 | Serial output, input and per-universe merge are built; Ethernet DMX and device-configuration import/export remain out of scope. |
 | 1 | Patch and Fixture Setup | 5 | 6 | Item 11 adds patch tools; item 13 adds MVR; item 26 adds 3D positions and a minimal viewer. Live Patch position/rotation editing, viewer tool chrome, stage presets and a camera pool remain deferred. |

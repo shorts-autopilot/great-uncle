@@ -38,13 +38,13 @@ use crate::listing::{
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
 use crate::output::{lock, OutputStatus};
-use crate::palette::{self, Palette};
 use crate::patch::{self, PatchRange};
 use crate::playback::{
     format_cue_number, format_trigger, timing_for, Cue, Curve, Executor, ExecutorMode, Playback,
     Sequence, Target, Trigger, MAX_CUE_NUMBER, MAX_TIME,
 };
 use crate::pools::{Filter, Group, World};
+use crate::preset::{self, Preset};
 use crate::render::{self, Highlight, OutputFrame, Stage};
 use crate::show::{
     Axis, Fixture, InputPriority, InputTrigger, LossPolicy, MergeMode, RigPosition, Show,
@@ -751,13 +751,13 @@ impl Engine {
                 destination,
             } => self.rename_show(&source, &destination),
             Command::DeleteShow { path } => self.delete_show(&path),
-            Command::StorePalette {
+            Command::StorePreset {
                 feature,
                 number,
                 name,
-            } => self.store_palette(&feature, number, name),
-            Command::DeletePalette { feature, number } => self.delete_palette(&feature, number),
-            Command::ListPalettes => Ok(self.palette_list()),
+            } => self.store_preset(&feature, number, name),
+            Command::DeletePreset { feature, number } => self.delete_preset(&feature, number),
+            Command::ListPresets => Ok(self.preset_list()),
             Command::StoreCue {
                 sequence,
                 number,
@@ -1039,14 +1039,14 @@ impl Engine {
         let targets = self.targets(fixtures)?;
         let level = match source {
             LevelSource::Level(level) => level,
-            LevelSource::Palette { feature, number } => {
+            LevelSource::Preset { feature, number } => {
                 if attribute.is_some() {
                     return Err(CommandError::with_hint(
-                        "a palette cannot be combined with an attribute",
-                        "use `At ColorAdd_R 50` or `At Palette Color 1`, not both",
+                        "a preset cannot be combined with an attribute",
+                        "use `At ColorAdd_R 50` or `At Preset Color 1`, not both",
                     ));
                 }
-                let outcome = self.apply_palette(&targets, &feature, number)?;
+                let outcome = self.apply_preset(&targets, &feature, number)?;
                 self.desk.selection = targets;
                 return Ok(outcome);
             }
@@ -2803,7 +2803,7 @@ impl Engine {
                     row.cells.push(SheetCell {
                         source: stage.source(fixture, &channel.attribute),
                         key: channel.attribute.clone(),
-                        pool: palette::pool_for(fixture_type, &channel.attribute),
+                        pool: preset::pool_for(fixture_type, &channel.attribute),
                         attribute: fixture_type.pretty_attribute(&channel.attribute),
                         value: SheetValue::from_levels(level, base_level, channel, unit),
                     });
@@ -2902,7 +2902,7 @@ impl Engine {
         rows
     }
 
-    /// Palette, group, world, filter and effect rows for a front end.
+    /// Preset, group, world, filter and effect rows for a front end.
     pub fn pool_rows(&self) -> Vec<PoolRow> {
         let mut rows = Vec::new();
         let pool_name = |name: &str| {
@@ -2912,12 +2912,12 @@ impl Engine {
                 name.to_string()
             }
         };
-        for palette in &self.show.palettes {
+        for preset in &self.show.presets {
             rows.push(PoolRow {
-                kind: "Palette".into(),
-                number: palette.number,
-                name: pool_name(&palette.name),
-                detail: palette.feature.clone(),
+                kind: "Preset".into(),
+                number: preset.number,
+                name: pool_name(&preset.name),
+                detail: preset.feature.clone(),
                 active: false,
             });
         }
@@ -3553,8 +3553,8 @@ impl Engine {
             self.show.pages.len()
         ));
         lines.push(format!(
-            "Palettes: {} | Sequences: {} | Executors: {}",
-            self.show.palettes.len(),
+            "Presets: {} | Sequences: {} | Executors: {}",
+            self.show.presets.len(),
             self.show.sequences.len(),
             self.show.executors.len()
         ));
@@ -3854,14 +3854,14 @@ impl Engine {
         }
     }
 
-    fn store_palette(
+    fn store_preset(
         &mut self,
         feature: &str,
         number: u16,
         name: Option<String>,
     ) -> Result<CommandOutcome, CommandError> {
         if number == 0 {
-            return Err(CommandError::new("palette number 0 is not allowed"));
+            return Err(CommandError::new("preset number 0 is not allowed"));
         }
         let targets = self.programmer_targets()?;
         if let Some(filter) = self.active_filter() {
@@ -3872,7 +3872,7 @@ impl Engine {
                 ));
             }
         }
-        let (pool, values) = palette::capture(&self.show, &self.desk.programmer, &targets, feature)
+        let (pool, values) = preset::capture(&self.show, &self.desk.programmer, &targets, feature)
             .map_err(CommandError::new)?;
         let value_count: usize = values.values().map(|values| values.len()).sum();
         let type_count = values.len();
@@ -3883,18 +3883,18 @@ impl Engine {
         let mut created = false;
 
         let message = self.mutate(|show| {
-            match show.palettes.iter_mut().find(|palette| {
-                palette.number == number && palette.feature.eq_ignore_ascii_case(&pool)
+            match show.presets.iter_mut().find(|preset| {
+                preset.number == number && preset.feature.eq_ignore_ascii_case(&pool)
             }) {
-                Some(palette) => {
-                    palette.values = values.clone();
+                Some(preset) => {
+                    preset.values = values.clone();
                     if let Some(name) = &name {
-                        palette.name = name.clone();
+                        preset.name = name.clone();
                     }
                 }
                 None => {
                     created = true;
-                    show.palettes.push(Palette {
+                    show.presets.push(Preset {
                         feature: pool.clone(),
                         number,
                         name: name.clone().unwrap_or_default(),
@@ -3902,14 +3902,14 @@ impl Engine {
                     });
                 }
             }
-            show.palettes.sort_by(|left, right| {
+            show.presets.sort_by(|left, right| {
                 left.feature
                     .to_ascii_lowercase()
                     .cmp(&right.feature.to_ascii_lowercase())
                     .then(left.number.cmp(&right.number))
             });
             Ok(format!(
-                "{} palette {pool} {number}{name_label} ({type_count} fixture type{}, {value_count} values)",
+                "{} preset {pool} {number}{name_label} ({type_count} fixture type{}, {value_count} values)",
                 if created { "Stored" } else { "Updated" },
                 if type_count == 1 { "" } else { "s" }
             ))
@@ -3917,35 +3917,35 @@ impl Engine {
         Ok(CommandOutcome::message(message))
     }
 
-    fn apply_palette(
+    fn apply_preset(
         &mut self,
         targets: &[u16],
         feature: &str,
         number: u16,
     ) -> Result<CommandOutcome, CommandError> {
-        let Some(palette) = self.show.palette(feature, number).cloned() else {
+        let Some(preset) = self.show.preset(feature, number).cloned() else {
             let available: Vec<String> = self
                 .show
-                .palettes
+                .presets
                 .iter()
-                .filter(|palette| palette.feature.eq_ignore_ascii_case(feature.trim()))
-                .map(|palette| palette.number.to_string())
+                .filter(|preset| preset.feature.eq_ignore_ascii_case(feature.trim()))
+                .map(|preset| preset.number.to_string())
                 .collect();
             return Err(CommandError::with_hint(
-                format!("palette {feature} {number} does not exist"),
+                format!("preset {feature} {number} does not exist"),
                 if available.is_empty() {
-                    format!("store one first: `Store Palette {feature} {number}`")
+                    format!("store one first: `Store Preset {feature} {number}`")
                 } else {
-                    format!("stored {feature} palettes: {}", available.join(", "))
+                    format!("stored {feature} presets: {}", available.join(", "))
                 },
             ));
         };
 
         if let Some(filter) = self.active_filter() {
-            if !filter.allows(&palette.feature) {
+            if !filter.allows(&preset.feature) {
                 return Err(CommandError::with_hint(
                     format!(
-                        "palette {feature} {number} is outside {}",
+                        "preset {feature} {number} is outside {}",
                         filter.display_name()
                     ),
                     format!("the filter allows: {}", filter.features.join(", ")),
@@ -3959,7 +3959,7 @@ impl Engine {
             let Some(fixture) = self.show.fixture(*target) else {
                 continue;
             };
-            let values = palette::resolve(&palette, &self.show, fixture);
+            let values = preset::resolve(&preset, &self.show, fixture);
             if values.is_empty() {
                 skipped.push(*target);
             } else {
@@ -3970,16 +3970,16 @@ impl Engine {
         if assignments.is_empty() {
             return Err(CommandError::with_hint(
                 format!(
-                    "palette {} has no values for the selection",
-                    palette.display_name()
+                    "preset {} has no values for the selection",
+                    preset.display_name()
                 ),
-                "palettes store values per fixture type; store this one from a fixture of this type",
+                "presets store values per fixture type; store this one from a fixture of this type",
             ));
         }
 
         let applied = assignments.len();
         let value_count: usize = assignments.iter().map(|(_, values)| values.len()).sum();
-        let label = palette.display_name();
+        let label = preset.display_name();
         let message = self.edit_programmer(|programmer| {
             for (number, values) in &assignments {
                 for (attribute, level) in values {
@@ -3987,7 +3987,7 @@ impl Engine {
                 }
             }
             format!(
-                "Applied palette {label} to {applied} fixture{} ({value_count} values)",
+                "Applied preset {label} to {applied} fixture{} ({value_count} values)",
                 if applied == 1 { "" } else { "s" }
             )
         });
@@ -4002,22 +4002,22 @@ impl Engine {
         Ok(CommandOutcome::with_lines(lines))
     }
 
-    fn delete_palette(
+    fn delete_preset(
         &mut self,
         feature: &str,
         number: u16,
     ) -> Result<CommandOutcome, CommandError> {
-        if self.show.palette(feature, number).is_none() {
+        if self.show.preset(feature, number).is_none() {
             return Err(CommandError::with_hint(
-                format!("palette {feature} {number} does not exist"),
-                "`Palette` lists the stored palettes",
+                format!("preset {feature} {number} does not exist"),
+                "`Preset` lists the stored presets",
             ));
         }
         let message = self.mutate(|show| {
-            show.palettes.retain(|palette| {
-                !(palette.number == number && palette.feature.eq_ignore_ascii_case(feature.trim()))
+            show.presets.retain(|preset| {
+                !(preset.number == number && preset.feature.eq_ignore_ascii_case(feature.trim()))
             });
-            Ok(format!("Deleted palette {feature} {number}"))
+            Ok(format!("Deleted preset {feature} {number}"))
         })?;
         Ok(CommandOutcome::message(message))
     }
@@ -4033,7 +4033,7 @@ impl Engine {
         let (label, text) = match kind {
             ReportKind::Patch => ("patch", csv::write_patch(&self.patch_rows()?)),
             ReportKind::Cues => ("cues", self.cues_report(sequence, path)?),
-            ReportKind::Palettes => ("palettes", text_of(self.palette_list())),
+            ReportKind::Presets => ("presets", text_of(self.preset_list())),
             ReportKind::Status => ("status", text_of(self.status_report())),
             ReportKind::Show => ("show", self.show_report()),
         };
@@ -4143,23 +4143,23 @@ impl Engine {
         text
     }
 
-    fn palette_list(&self) -> CommandOutcome {
-        if self.show.palettes.is_empty() {
+    fn preset_list(&self) -> CommandOutcome {
+        if self.show.presets.is_empty() {
             return CommandOutcome::message(
-                "No palettes stored. Select fixtures and run `Store Palette Color 1 \"Warm\"`.",
+                "No presets stored. Select fixtures and run `Store Preset Color 1 \"Warm\"`.",
             );
         }
         let mut lines = vec![format!(
             "{:<10} {:<4} {:<20} {}",
             "Feature", "No.", "Name", "Values"
         )];
-        for palette in &self.show.palettes {
-            let name = if palette.name.trim().is_empty() {
+        for preset in &self.show.presets {
+            let name = if preset.name.trim().is_empty() {
                 "-".to_string()
             } else {
-                truncate(&palette.name, 20)
+                truncate(&preset.name, 20)
             };
-            let summary = palette
+            let summary = preset
                 .values
                 .iter()
                 .map(|(type_key, values)| {
@@ -4176,7 +4176,7 @@ impl Engine {
                 .join(" | ");
             lines.push(format!(
                 "{:<10} {:<4} {:<20} {summary}",
-                palette.feature, palette.number, name
+                preset.feature, preset.number, name
             ));
         }
         CommandOutcome::with_lines(lines)
@@ -4369,8 +4369,10 @@ impl Engine {
         Ok(captured)
     }
 
-    /// `Update [Cue <n>] [Sequence <n>]`: merge the programmer's touched
-    /// attributes into a cue, defaulting to the cue that sequence is running.
+    /// `Update [Cue <n>] [Sequence <n>]`: merge every value in the current
+    /// programmer into a cue, defaulting to the cue that sequence is running.
+    /// Attributes absent from the programmer keep the cue's tracked values.
+    /// There is no separate "touched" set; this reads the whole programmer.
     /// One undo step, like every other show edit.
     fn update_cue(
         &mut self,
@@ -6463,7 +6465,7 @@ impl Engine {
         for fixture_type in &self.show.fixture_types {
             for mode in &fixture_type.modes {
                 for channel in &mode.channels {
-                    pools.insert(palette::pool_for(fixture_type, &channel.attribute));
+                    pools.insert(preset::pool_for(fixture_type, &channel.attribute));
                 }
             }
         }
@@ -6487,7 +6489,7 @@ impl Engine {
             ));
         }
         // Store the pool's own spelling, so the filter reads back the same way
-        // the palette pools do however the operator typed it.
+        // the preset pools do however the operator typed it.
         let mut allowed: Vec<String> = Vec::with_capacity(features.len());
         for feature in &features {
             let Some(pool) = pools
@@ -7609,7 +7611,7 @@ impl Engine {
     /// Whether the active filter, if any, allows programming an attribute.
     fn attribute_allowed(&self, fixture_type: &FixtureType, attribute: &str) -> bool {
         match self.active_filter() {
-            Some(filter) => filter.allows(&palette::pool_for(fixture_type, attribute)),
+            Some(filter) => filter.allows(&preset::pool_for(fixture_type, attribute)),
             None => true,
         }
     }
@@ -8858,7 +8860,7 @@ pub const HELP: &[&str] = &[
     "Align [Dimmer] 0 Thru 100 [Transition Sinus] / AlignTransition Linear",
     "Fixture 1 Gobo 2 / Gobo \"Rotate CW\"     choose a channel set",
     "Fixture 1 Gobo / Group 1 Gobo          list the sets and the current one",
-    "At Palette Color 3                     apply a stored palette",
+    "At Preset Color 3                     apply a stored preset",
     "At 50 / Full / Off                     apply to the current selection",
     "Clear | Clear Values | Clear All        selection / programmer values",
     "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"] [Name \"<name>\"]",
@@ -8866,7 +8868,7 @@ pub const HELP: &[&str] = &[
     "Fixture 1 Position 2 0 -3             place fixtures on the virtual stage",
     "Clone Fixture 1 At 1.101 [Count 8] [Step 4]   copy a fixture across the rig",
     "Patch Check / Patch Import \"rig.csv\"          check or replace the patch",
-    "Report Patch|Cues|Palettes|Status|Show [<sequence>] \"file\"",
+    "Report Patch|Cues|Presets|Status|Show [<sequence>] \"file\"",
     "Unpatch Fixture 1 Thru 3",
     "Import Gdtf \"file.gdtf\"                load a GDTF fixture type",
     "Import Mvr \"rig.mvr\"                   import a rig and its profiles",
@@ -8877,8 +8879,8 @@ pub const HELP: &[&str] = &[
     "Macro 1 \"cue\" Blackout; Wait 2; Blackout Off  store a named sequence",
     "Macro 1 Add \"Store Cue 1\" / Macro 1 Delete / Macro [1] / Macro 1 Run",
     "New [Show] [\"name\"]                    start an empty show",
-    "Store Palette Color 1 \"Warm\"           capture the programmer in a pool",
-    "Delete Palette Color 1 / Palette        delete or list palettes",
+    "Store Preset Color 1 \"Warm\"           capture the programmer in a pool",
+    "Delete Preset Color 1 / Preset        delete or list presets",
     "Store Cue 1 [\"name\"] [Fade 2] [Delay 0.5] [Mib] [Sequence 2]",
     "Store Cue 2 Follow 1.5 / Time 0.5  start without a button",
     "Store Cue 4 Merge / Replace           merge into the cue, or hold only the programmer",
@@ -9961,43 +9963,43 @@ mod tests {
     }
 
     #[test]
-    fn store_palette_captures_and_applies_per_type() {
+    fn store_preset_captures_and_applies_per_type() {
         let mut engine = engine();
         engine.execute("Fixture 1 At ColorAdd_R Full").unwrap();
-        let outcome = engine.execute("Store Palette Color 1 \"Red\"").unwrap();
+        let outcome = engine.execute("Store Preset Color 1 \"Red\"").unwrap();
         assert!(
-            outcome.lines[0].contains("Stored palette Color 1"),
+            outcome.lines[0].contains("Stored preset Color 1"),
             "{outcome:?}"
         );
-        let palette = engine.show.palette("color", 1).unwrap();
-        assert_eq!(palette.name, "Red");
-        assert_eq!(palette.values["OpenLight Demo Wash"]["ColorAdd_R"], 1.0);
+        let preset = engine.show.preset("color", 1).unwrap();
+        assert_eq!(preset.name, "Red");
+        assert_eq!(preset.values["OpenLight Demo Wash"]["ColorAdd_R"], 1.0);
         assert_eq!(
-            palette.values["OpenLight Demo Wash"]["ColorAdd_B"], 0.0,
-            "a colour palette stores the whole colour system"
+            preset.values["OpenLight Demo Wash"]["ColorAdd_B"], 0.0,
+            "a colour preset stores the whole colour system"
         );
 
         engine
             .execute(r#"Patch Fixture 2 At 1.010 Type "OpenLight Demo Wash""#)
             .unwrap();
-        engine.execute("Fixture 2 At Palette Color 1").unwrap();
+        engine.execute("Fixture 2 At Preset Color 1").unwrap();
         assert_eq!(engine.desk.programmer.get(2, "ColorAdd_R"), Some(1.0));
         assert_eq!(engine.desk.programmer.get(2, "ColorAdd_B"), Some(0.0));
         assert_eq!(engine.render().slot(1, 11), Some(255));
     }
 
     #[test]
-    fn palette_commands_report_missing_objects() {
+    fn preset_commands_report_missing_objects() {
         let mut engine = engine();
-        let error = engine.execute("At Palette Color 9").unwrap_err();
+        let error = engine.execute("At Preset Color 9").unwrap_err();
         assert_eq!(error.message, "nothing selected");
 
         engine.execute("Fixture 1").unwrap();
-        let error = engine.execute("At Palette Color 9").unwrap_err();
+        let error = engine.execute("At Preset Color 9").unwrap_err();
         assert!(error.message.contains("does not exist"), "{error}");
-        assert!(error.hint.unwrap().contains("Store Palette"));
+        assert!(error.hint.unwrap().contains("Store Preset"));
 
-        let error = engine.execute("Store Palette Position 1").unwrap_err();
+        let error = engine.execute("Store Preset Position 1").unwrap_err();
         assert!(
             error.message.contains("nothing in the selection"),
             "{error}"
@@ -10203,7 +10205,7 @@ mod tests {
     }
 
     #[test]
-    fn update_merges_only_touched_attributes_and_is_one_undo_step() {
+    fn update_merges_programmer_attributes_and_keeps_the_rest_of_the_cue() {
         let mut engine = engine();
         engine.execute("Fixture 1 At 20").unwrap();
         engine.execute("Store Cue 1").unwrap();
@@ -10226,6 +10228,33 @@ mod tests {
         engine.execute("Undo").unwrap();
         let cue = engine.show.sequence(1).unwrap().cue(2.0).unwrap();
         assert_eq!(cue.levels.get(1, "Dimmer"), None, "one undo step");
+    }
+
+    #[test]
+    fn update_captures_the_whole_current_programmer_not_a_changed_set() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At ColorAdd_R 50").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Store Cue 2").unwrap();
+        // Cue 1 is the source of the inherited red. Removing it leaves cue 2
+        // with only its own Dimmer delta, while the programmer still holds
+        // both values. Update reads every value in the programmer, not only a
+        // value changed by the latest command.
+        engine.execute("Delete Cue 1").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_G 25").unwrap();
+        let outcome = engine.execute("Update Cue 2").unwrap();
+        assert!(
+            outcome.lines[0].contains("Updated cue 2")
+                && outcome.lines[0].contains("2 values changed"),
+            "{outcome:?}"
+        );
+        let state = engine.show.sequence(1).unwrap().state_at(0);
+        assert_eq!(state.get(1, "ColorAdd_R"), Some(0.5));
+        assert_eq!(state.get(1, "Dimmer"), Some(0.8));
+        assert_eq!(state.get(1, "ColorAdd_G"), Some(0.25));
+        let cue = engine.show.sequence(1).unwrap().cue(2.0).unwrap();
+        assert_eq!(cue.levels.len(), 3, "the whole programmer is stored");
     }
 
     #[test]
@@ -10595,10 +10624,10 @@ mod tests {
     }
 
     #[test]
-    fn palettes_cues_and_executors_survive_save_and_load() {
+    fn presets_cues_and_executors_survive_save_and_load() {
         let mut engine = engine();
         engine.execute("Fixture 1 At ColorAdd_R Full").unwrap();
-        engine.execute("Store Palette Color 1 \"Red\"").unwrap();
+        engine.execute("Store Preset Color 1 \"Red\"").unwrap();
         engine.execute("Store Cue 1 Fade 1.5").unwrap();
         engine.execute("Assign Executor 1 Sequence 1").unwrap();
         let path = std::env::temp_dir().join(format!(
@@ -10614,24 +10643,24 @@ mod tests {
             .execute(&format!("Load \"{}\"", path.display()))
             .unwrap();
         assert_eq!(other.show, engine.show);
-        assert_eq!(other.show.palettes.len(), 1);
+        assert_eq!(other.show.presets.len(), 1);
         assert_eq!(other.show.sequences[0].cues[0].fade, 1.5);
         assert_eq!(other.show.executors[0].sequence, 1);
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn listings_show_palettes_sequences_and_executors() {
+    fn listings_show_presets_sequences_and_executors() {
         let mut engine = engine();
         engine.execute("Fixture 1 At Full").unwrap();
-        engine.execute("Store Palette Dimmer 1 \"Low\"").unwrap();
+        engine.execute("Store Preset Dimmer 1 \"Low\"").unwrap();
         engine.execute("Store Cue 1").unwrap();
         engine.execute("Assign Executor 1 Sequence 1").unwrap();
 
-        let palettes = engine.execute("Palette").unwrap().lines.join("\n");
+        let presets = engine.execute("Preset").unwrap().lines.join("\n");
         assert!(
-            palettes.contains("Dimmer") && palettes.contains("Low"),
-            "{palettes}"
+            presets.contains("Dimmer") && presets.contains("Low"),
+            "{presets}"
         );
         let sequences = engine.execute("Sequence").unwrap().lines.join("\n");
         assert!(sequences.contains("Main") || sequences.contains("Sequence 1"));
@@ -10641,7 +10670,7 @@ mod tests {
         assert!(executors.contains("idle"), "{executors}");
 
         let status = engine.execute("Status").unwrap().lines.join("\n");
-        assert!(status.contains("Palettes: 1"), "{status}");
+        assert!(status.contains("Presets: 1"), "{status}");
     }
 
     #[test]
@@ -10763,7 +10792,7 @@ mod tests {
     fn a_filter_limits_programming_and_what_a_cue_captures() {
         let mut engine = engine();
         engine.execute("Fixture 1 At ColorAdd_R 100").unwrap();
-        engine.execute("Store Palette Color 1").unwrap();
+        engine.execute("Store Preset Color 1").unwrap();
         engine.execute("Fixture 1 At 50").unwrap();
 
         engine
@@ -10779,7 +10808,7 @@ mod tests {
 
         let error = engine.execute("Fixture 1 At ColorAdd_R 50").unwrap_err();
         assert!(error.message.contains("outside"), "{error}");
-        let error = engine.execute("At Palette Color 1").unwrap_err();
+        let error = engine.execute("At Preset Color 1").unwrap_err();
         assert!(error.message.contains("outside"), "{error}");
 
         engine.execute("Store Cue 1").unwrap();
@@ -12202,7 +12231,7 @@ mod tests {
         assert_eq!(entries[1].kind, crate::journal::EntryKind::Show);
 
         // Questions, listings and playback moves change no persisted state.
-        for line in ["Sheet", "Status", "Sequence", "Palette"] {
+        for line in ["Sheet", "Status", "Sequence", "Preset"] {
             engine.execute(line).unwrap();
         }
         assert_eq!(
@@ -13497,19 +13526,19 @@ mod tests {
     }
 
     #[test]
-    fn colour_palette_keeps_the_fixture_system() {
+    fn colour_preset_keeps_the_fixture_system() {
         let mut engine = Engine::new(demo_cmy_show());
         engine.execute("Fixture 1").unwrap();
         engine.execute("Color Red").unwrap();
-        engine.execute("Store Palette Color 1 \"Red\"").unwrap();
-        let palette = engine.show.palette("color", 1).unwrap();
-        let values = palette.values_for("OpenLight Demo CMY").unwrap();
+        engine.execute("Store Preset Color 1 \"Red\"").unwrap();
+        let preset = engine.show.preset("color", 1).unwrap();
+        let values = preset.values_for("OpenLight Demo CMY").unwrap();
         assert_eq!(values.get("ColorSub_C"), Some(&0.0));
         assert_eq!(values.get("ColorSub_M"), Some(&1.0));
         assert_eq!(values.get("ColorSub_Y"), Some(&1.0));
         assert!(
             !values.contains_key("ColorAdd_R"),
-            "a CMY palette stores CMY, not inverted RGB names"
+            "a CMY preset stores CMY, not inverted RGB names"
         );
     }
 

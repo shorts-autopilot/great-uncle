@@ -111,7 +111,7 @@ impl Desktop {
             SequenceSheet => self.playback(ui),
             Playbacks => self.playbacks(ui),
             Pools => self.pools(ui, None),
-            Presets => self.pools(ui, Some("Palette")),
+            Presets => self.pools(ui, Some("Preset")),
             Groups => self.pools(ui, Some("Group")),
             Worlds => self.pools(ui, Some("World")),
             Filters => self.pools(ui, Some("Filter")),
@@ -424,7 +424,7 @@ impl Desktop {
         {
             ui.label(match filter {
                 Some(kind) => format!("No {kind} entries stored."),
-                None => "No palettes, groups, worlds, filters or effects stored.".to_string(),
+                None => "No presets, groups, worlds, filters or effects stored.".to_string(),
             });
             return;
         }

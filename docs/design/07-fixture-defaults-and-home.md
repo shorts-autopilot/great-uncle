@@ -85,7 +85,7 @@ place where the "base look" concept lives.
 - `store_cue` captures the programmer only, as today. Home is not captured
   unless the operator recalled it, which keeps cues honest: a cue that does not
   mention colour does not freeze the colour.
-- `Store Palette` captures the programmer, so a home look must be recalled
+- `Store Preset` captures the programmer, so a home look must be recalled
   first. This is the documented workflow and needs no special case.
 
 ### Commands

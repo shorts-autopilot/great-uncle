@@ -59,7 +59,7 @@ is a value they set and expect to find. Blackout must not overwrite a handle.
 
   ```
   allowed while locked: Unlock, Help, Status, Sheet,
-                        every listing (Palette, Sequence, Executor, Group,
+                        every listing (Preset, Sequence, Executor, Group,
                         World, Filter, Effect, Timecode), Blackout Off
   refused:              everything that changes the show, the desk programmer,
                         or the open document

@@ -277,7 +277,7 @@ pub struct InputMixer {
 - `Engine::render` takes `&mut self` and applies each mixer to the rendered
   frame after masters, blackout and highlight. Input is therefore the last
   stage before the wire, which is the only place a second console can belong:
-  it must not alter the programmer, a cue, a palette or a snapshot. The
+  it must not alter the programmer, a cue, a preset or a snapshot. The
   preview frame deliberately does not see input.
 - The output engine thread owns `render`; `App::snapshot` uses
   `display_frame`, which merges a clone of the mixer state, so the GUI meter

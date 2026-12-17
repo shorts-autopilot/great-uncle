@@ -38,7 +38,7 @@ const EXTRA_WORDS: &[&str] = &[
     "New",
     "Off",
     "On",
-    "Palette",
+    "Preset",
     "Patch",
     "Pause",
     "Playback",

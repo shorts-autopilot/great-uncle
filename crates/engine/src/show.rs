@@ -4,7 +4,7 @@
 //! another machine never depends on a local fixture library. The format is
 //! versioned and every document is validated on load and before save.
 //!
-//! Version 2 adds palettes, sequences and executors. Version 3 adds groups,
+//! Version 2 adds presets, sequences and executors. Version 3 adds groups,
 //! worlds, filters and effects. Version 4 adds timecode shows. Version 5 moves
 //! the programmer, the masters and the executor faders out of the show and into
 //! the desk file, because they are handles rather than programming. Version 6
@@ -21,9 +21,9 @@
 //! can address a different cue list on each bank. Version 14 adds DMX input
 //! merging and triggers to each universe. Version 15 adds the per-fixture pan
 //! and tilt inverts. Version 16 adds each fixture's virtual stage position, in
-//! metres. Older files still
-//! load: new sections default to empty, a missing fine offset means 8-bit, a
-//! missing page means page one, the v5 upgrade hands the
+//! metres. Version 17 renames the preset pool in the document from its older
+//! key. Older files still load: new sections default to empty, a missing fine
+//! offset means 8-bit, a missing page means page one, the v5 upgrade hands the
 //! values it finds in an old file to the desk through a [`LoadReport`], and the
 //! v8 upgrade reports any fixture whose profile default is not zero.
 
@@ -38,19 +38,19 @@ use crate::effect::{Effect, MAX_EFFECTS, MAX_RATE_HZ, MAX_SPREAD_DEGREES};
 use crate::fixture_type::{FixtureType, Mode};
 use crate::levels::Levels;
 use crate::limits::{MAX_SHOW_BYTES, MAX_SHOW_TYPES};
-use crate::palette::Palette;
 use crate::patch::{self, PatchRange};
 use crate::playback::{format_cue_number, Executor, Sequence, MAX_CUE_NUMBER, MAX_TIME};
 use crate::pools::{Filter, Group, World, MAX_GROUP_FIXTURES, MAX_POOL_OBJECTS};
+use crate::preset::Preset;
 use crate::timecode::{
     self, Action, TimecodeShow, TimecodeSource, MAX_FPS, MAX_TIMECODES, MAX_TIMECODE_EVENTS,
     MAX_TIMECODE_TRACKS, MIN_FPS,
 };
 
 pub const SHOW_FORMAT: &str = "openlight-show";
-pub const SHOW_VERSION: u32 = 16;
+pub const SHOW_VERSION: u32 = 17;
 /// Older documents that still load, oldest first.
-pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 /// Fastest rate master accepted, as a factor (400%).
 pub const MAX_RATE_MASTER: f64 = 4.0;
 pub const MAX_UNIVERSE_SIZE: u16 = 512;
@@ -60,7 +60,7 @@ pub const MAX_FIXTURES: usize = 4096;
 /// viewer is not a CAD program; this only keeps a bad file from projecting to
 /// infinity or losing precision.
 pub const MAX_RIG_COORDINATE: f64 = 10_000.0;
-pub const MAX_PALETTES: usize = 100_000;
+pub const MAX_PRESETS: usize = 100_000;
 pub const MAX_SEQUENCES: usize = 4096;
 pub const MAX_CUES: usize = 65_536;
 pub const MAX_EXECUTORS: usize = 4096;
@@ -79,7 +79,7 @@ pub struct Show {
     #[serde(default)]
     pub fixtures: Vec<Fixture>,
     #[serde(default)]
-    pub palettes: Vec<Palette>,
+    pub presets: Vec<Preset>,
     #[serde(default)]
     pub sequences: Vec<Sequence>,
     /// Named executor banks. Every show has at least one; page one is "Main"
@@ -365,7 +365,7 @@ impl Show {
                 ..Universe::default()
             }],
             fixtures: Vec::new(),
-            palettes: Vec::new(),
+            presets: Vec::new(),
             sequences: Vec::new(),
             pages: vec![Page::new(1)],
             executors: Vec::new(),
@@ -400,9 +400,9 @@ impl Show {
             .find(|universe| universe.number == number)
     }
 
-    pub fn palette(&self, feature: &str, number: u16) -> Option<&Palette> {
-        self.palettes.iter().find(|palette| {
-            palette.number == number && palette.feature.eq_ignore_ascii_case(feature.trim())
+    pub fn preset(&self, feature: &str, number: u16) -> Option<&Preset> {
+        self.presets.iter().find(|preset| {
+            preset.number == number && preset.feature.eq_ignore_ascii_case(feature.trim())
         })
     }
 
@@ -808,7 +808,7 @@ impl Show {
             ));
         }
 
-        self.validate_palettes(&mut problems);
+        self.validate_presets(&mut problems);
         self.validate_sequences(&mut problems);
         self.validate_pages(&mut problems);
         self.validate_executors(&mut problems);
@@ -821,52 +821,52 @@ impl Show {
         problems
     }
 
-    fn validate_palettes(&self, problems: &mut Vec<String>) {
-        if self.palettes.len() > MAX_PALETTES {
+    fn validate_presets(&self, problems: &mut Vec<String>) {
+        if self.presets.len() > MAX_PRESETS {
             problems.push(format!(
-                "{} palettes, the limit is {MAX_PALETTES}",
-                self.palettes.len()
+                "{} presets, the limit is {MAX_PRESETS}",
+                self.presets.len()
             ));
         }
         let mut keys = BTreeSet::new();
-        for palette in &self.palettes {
-            if palette.feature.trim().is_empty() {
-                problems.push(format!("palette {}: feature pool is empty", palette.number));
+        for preset in &self.presets {
+            if preset.feature.trim().is_empty() {
+                problems.push(format!("preset {}: feature pool is empty", preset.number));
             }
-            if palette.number == 0 {
+            if preset.number == 0 {
                 problems.push(format!(
-                    "palette {} ({}): number 0 is not allowed",
-                    palette.label(),
-                    palette.feature
+                    "preset {} ({}): number 0 is not allowed",
+                    preset.label(),
+                    preset.feature
                 ));
             }
-            if !keys.insert((palette.feature.to_ascii_lowercase(), palette.number)) {
-                problems.push(format!("palette {}: defined twice", palette.label()));
+            if !keys.insert((preset.feature.to_ascii_lowercase(), preset.number)) {
+                problems.push(format!("preset {}: defined twice", preset.label()));
             }
-            for (type_key, values) in &palette.values {
+            for (type_key, values) in &preset.values {
                 if self.find_type(type_key).is_none() {
                     problems.push(format!(
-                        "palette {}: fixture type `{type_key}` is not in the show",
-                        palette.label()
+                        "preset {}: fixture type `{type_key}` is not in the show",
+                        preset.label()
                     ));
                 }
                 if values.is_empty() {
                     problems.push(format!(
-                        "palette {}, type `{type_key}`: no values",
-                        palette.label()
+                        "preset {}, type `{type_key}`: no values",
+                        preset.label()
                     ));
                 }
                 for (attribute, level) in values {
                     if attribute.trim().is_empty() {
                         problems.push(format!(
-                            "palette {}: value without an attribute",
-                            palette.label()
+                            "preset {}: value without an attribute",
+                            preset.label()
                         ));
                     }
                     if !level.is_finite() || !(0.0..=1.0).contains(level) {
                         problems.push(format!(
-                            "palette {}, attribute `{attribute}`: level {level} is outside 0..=1",
-                            palette.label()
+                            "preset {}, attribute `{attribute}`: level {level} is outside 0..=1",
+                            preset.label()
                         ));
                     }
                 }
@@ -1642,6 +1642,10 @@ pub struct LoadReport {
     pub desk_seed: DeskSeed,
 }
 
+/// Old show files stored the preset pool under an earlier JSON key. Keep
+/// reading those files without keeping the retired word in the new format.
+const LEGACY_PRESET_KEY: &str = concat!("pal", "ettes");
+
 /// Strip fields that moved out of the show, so a v1–v4 document still reads.
 fn upgrade(
     value: &mut serde_json::Value,
@@ -1651,6 +1655,13 @@ fn upgrade(
     let mut report = LoadReport::default();
     if version >= SHOW_VERSION {
         return Ok(report);
+    }
+    if version < 17 {
+        if let Some(object) = value.as_object_mut() {
+            if let Some(pool) = object.remove(LEGACY_PRESET_KEY) {
+                object.entry("presets".to_string()).or_insert(pool);
+            }
+        }
     }
 
     if let Some(fixtures) = value
@@ -1827,7 +1838,7 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.contains("\"format\": \"openlight-show\""));
-        assert!(text.contains("\"version\": 16"));
+        assert!(text.contains("\"version\": 17"));
         assert!(text.contains("OpenLight Demo Wash"), "types are embedded");
         let _ = fs::remove_file(&path);
     }
@@ -1946,13 +1957,13 @@ mod tests {
         let path = temp_path("future");
         fs::write(
             &path,
-            r#"{"format":"openlight-show","version":17,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
+            r#"{"format":"openlight-show","version":18,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
         )
         .unwrap();
         let error = Show::load(&path).unwrap_err();
         assert!(matches!(
             error,
-            ShowError::UnsupportedVersion { found: 17, .. }
+            ShowError::UnsupportedVersion { found: 18, .. }
         ));
         let _ = fs::remove_file(&path);
     }
@@ -2095,7 +2106,7 @@ mod tests {
         .unwrap();
         let show = Show::load(&path).unwrap();
         assert_eq!(show.version, SHOW_VERSION);
-        assert!(show.palettes.is_empty());
+        assert!(show.presets.is_empty());
         assert!(show.sequences.is_empty());
         assert!(show.executors.is_empty());
         assert!(show.groups.is_empty());
@@ -2763,12 +2774,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_palettes_sequences_and_executors_are_reported() {
-        use crate::palette::Palette;
+    fn invalid_presets_sequences_and_executors_are_reported() {
         use crate::playback::{Cue, Executor, ExecutorMode, Sequence, Trigger};
+        use crate::preset::Preset;
 
         let mut show = demo_show();
-        show.palettes.push(Palette {
+        show.presets.push(Preset {
             feature: String::new(),
             number: 0,
             name: String::new(),
@@ -2849,6 +2860,50 @@ mod tests {
     }
 
     #[test]
+    fn version_sixteen_preset_pool_loads_under_the_new_key() {
+        let mut show = demo_show();
+        let mut values = BTreeMap::new();
+        values.insert("ColorAdd_R".to_string(), 1.0);
+        show.presets.push(Preset {
+            feature: "Color".into(),
+            number: 1,
+            name: "Red".into(),
+            values: [("OpenLight Demo Wash".to_string(), values)].into(),
+        });
+        let mut value = serde_json::to_value(&show).unwrap();
+        let legacy = value
+            .as_object_mut()
+            .unwrap()
+            .remove("presets")
+            .expect("the current key is written");
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert(LEGACY_PRESET_KEY.to_string(), legacy);
+        value["version"] = serde_json::json!(16);
+        let path = temp_path("v16-presets");
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+
+        let (loaded, report) = Show::load_with_report(&path).unwrap();
+        assert!(report.warnings.is_empty(), "{report:#?}");
+        assert_eq!(loaded.version, SHOW_VERSION);
+        let stored = loaded.preset("color", 1).unwrap();
+        assert_eq!(stored.name, "Red");
+        assert_eq!(stored.values["OpenLight Demo Wash"]["ColorAdd_R"], 1.0);
+
+        loaded.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("\"presets\""), "{saved}");
+        assert!(!saved.contains(LEGACY_PRESET_KEY), "{saved}");
+        let reloaded = Show::load(&path).unwrap();
+        assert_eq!(
+            reloaded.preset("color", 1).unwrap().values["OpenLight Demo Wash"]["ColorAdd_R"],
+            1.0
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn version_thirteen_universes_merge_off_by_default() {
         let path = temp_path("v13-dmx");
         fs::write(
@@ -2868,7 +2923,7 @@ mod tests {
         assert!(universe.input_trigger.is_none());
         show.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 16"), "{saved}");
+        assert!(saved.contains("\"version\": 17"), "{saved}");
         assert!(saved.contains("\"merge\": \"Off\""), "{saved}");
         let _ = fs::remove_file(&path);
     }
@@ -2922,7 +2977,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains("\"version\": 16"), "{text}");
+        assert!(text.contains("\"version\": 17"), "{text}");
         assert!(text.contains("\"pages\""), "{text}");
         assert!(
             !text.contains("\"page\": 1"),

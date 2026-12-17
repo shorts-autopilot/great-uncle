@@ -11,7 +11,7 @@
 
 use crate::color::Rgb;
 use crate::fixture_type::{Channel, SetSelector};
-use crate::palette::pool_rank;
+use crate::preset::pool_rank;
 use crate::render::ValueSource;
 use crate::show::{Invert, RigPosition};
 
@@ -188,7 +188,7 @@ pub struct SheetCell {
     /// Technical attribute name, e.g. `ColorAdd_R`. Fixture-sheet columns are
     /// keyed by this, so modes that name the same attribute share a column.
     pub key: String,
-    /// Palette pool the attribute belongs to, e.g. `Color`; columns sort by it.
+    /// Preset pool the attribute belongs to, e.g. `Color`; columns sort by it.
     pub pool: String,
     /// Pretty attribute name, e.g. `Dimmer` or `Red`.
     pub attribute: String,
@@ -281,7 +281,7 @@ pub struct SheetColumn {
     pub key: String,
     /// Display name from the first mode that declares the attribute.
     pub label: String,
-    /// Palette pool from that first mode, e.g. `Color`; sets the column order.
+    /// Preset pool from that first mode, e.g. `Color`; sets the column order.
     pub pool: String,
 }
 
@@ -324,7 +324,7 @@ pub struct SheetTable {
 
 impl SheetTable {
     /// Build the grid from sheet rows: the union of their attributes, ordered
-    /// by palette pool (intensity, position, colour, gobo, beam, focus,
+    /// by preset pool (intensity, position, colour, gobo, beam, focus,
     /// control, shapers, then the rest) and, inside a pool, by the order the
     /// rig first declares them.
     pub fn from_rows(rows: &[SheetRow]) -> Self {
@@ -393,10 +393,10 @@ pub struct PlaybackRow {
     pub running: Option<RowRun>,
 }
 
-/// One pool entry: a palette, group, world, filter or effect.
+/// One pool entry: a preset, group, world, filter or effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolRow {
-    /// `Palette`, `Group`, `World`, `Filter` or `Effect`.
+    /// `Preset`, `Group`, `World`, `Filter` or `Effect`.
     pub kind: String,
     pub number: u16,
     pub name: String,

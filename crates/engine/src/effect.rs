@@ -5,7 +5,7 @@
 //! top of the programmed level**: the base is the programmer over the running
 //! playback, the waveform adds an offset in −size..=+size, and the result is
 //! clamped to 0..100% before the intensity masters are applied. Nothing is
-//! written into the programmer, cues or palettes, and running assignments are
+//! written into the programmer, cues or presets, and running assignments are
 //! not saved with the show, so load starts with every effect stopped.
 //!
 //! An effect has one or more targets, each with its own size and phase. A

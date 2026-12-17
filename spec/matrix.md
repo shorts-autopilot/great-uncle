@@ -511,7 +511,7 @@ Scope reasons and chapter dispositions: [`docs/COMPLETENESS.md`](../docs/COMPLET
 | `CX-COMMAND_SYNTAX_KEYWORDS-0241` | Phase | 4 | 2 | not-started |
 | `CX-COMMAND_SYNTAX_KEYWORDS-0242` | Physical | 4 | 2 | not-started |
 | `CX-COMMAND_SYNTAX_KEYWORDS-0243` | Plugin | 6 | 2 | not-started |
-| `CX-COMMAND_SYNTAX_KEYWORDS-0244` | Preset | 6 | 2 | not-started |
+| `CX-COMMAND_SYNTAX_KEYWORDS-0244` | Preset | 6 | 2 | in-progress |
 | `CX-COMMAND_SYNTAX_KEYWORDS-0245` | PresetUpdate | 4 | 2 | not-started |
 | `CX-COMMAND_SYNTAX_KEYWORDS-0246` | Press | 3 | 2 | not-started |
 | `CX-COMMAND_SYNTAX_KEYWORDS-0247` | Preview | 4 | 2 | not-started |

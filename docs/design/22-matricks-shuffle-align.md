@@ -96,7 +96,7 @@ Selection 1 Thru 6 in 3 cells
 - **Align writes one interpolated value per cell.** `Align [<attribute>]
   <from> Thru <to>` uses the selection's Dimmer when no attribute is named.
   The values are clamped to 0..100, resolved through each fixture's own mode,
-  and written into the programmer as normalised levels. A cue or palette
+  and written into the programmer as normalised levels. A cue or preset
   stores them exactly like any other programmer edit.
 - **Fine attributes get the full interpolation.** The programmer keeps an
   `f64`; rendering maps that through the profile's channel to coarse and fine

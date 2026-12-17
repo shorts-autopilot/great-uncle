@@ -86,7 +86,7 @@ pub enum SetSelector<'a> { Index(usize), Name(&'a str) }
 `level_for_set` returns the midpoint of the function's physical range, clamped
 to `0..=1`. Going through the physical range (rather than the DMX byte) keeps
 the existing "programming is physical" rule: the stored value is still a normal
-level, so it fades, stores in palettes and cues, and prints as a percentage. For
+level, so it fades, stores in presets and cues, and prints as a percentage. For
 a discontinuous wheel the physical ranges are distinct by construction (GDTF
 bands do not overlap), so the midpoint round-trips to a raw byte inside the
 right band — asserted by a test for every set of the demo profile.
@@ -162,8 +162,8 @@ physical band, DMX band and a `current:` line.
 - No 24-bit or 32-bit attributes (no profile in scope needs them).
 - No sub-attribute timing for the fine byte (item 02 already treats the
   attribute as one lane; the two bytes move together).
-- No set editing or set palettes (a named set is already addressable; storing
-  "Gobo 3" as a palette happens through the normal palette path).
+- No set editing or set presets (a named set is already addressable; storing
+  "Gobo 3" as a preset happens through the normal preset path).
 
 ## Risks
 

@@ -143,6 +143,14 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Changed
 
+- Lighting presets use **Preset** everywhere: commands (`Store Preset`,
+  `At Preset`, `Delete Preset`, `Preset`/`Presets`, `Report Presets`), engine and
+  front-end types, pool rows, help, completions, examples and documentation.
+  The old pool name is gone. Show format v17 writes `presets`; a v16 or older
+  show migrates its old preset-pool key on load. `Update Cue` keeps capturing
+  the whole current programmer: the design note's "touched attributes" wording
+  is corrected, and tests now show that concept captures all programmer values
+  while attributes absent from the programmer keep their tracked cue values.
 - Feature pools now follow the desk taxonomy for lens and beam controls: Zoom
   and Focus belong to Focus, and shutter, strobe, iris, prism, frost and beam
   attributes belong to Beam, even when a profile labels them differently. The
@@ -164,7 +172,7 @@ All notable changes to OpenLight are recorded here. The format follows
 - The Fixture Sheet is one table and nothing else: Name, FID and Patch, then a
   column for every parameter the patched fixtures use (dimmer, pan/tilt, colour,
   gobo, beam and the rest), with each fixture's current value in its row.
-  Columns follow the desk's palette-pool order, a mode without an attribute
+  Columns follow the desk's preset-pool order, a mode without an attribute
   leaves its cell empty, and the old selection/At/Default controls, colour
   swatch and Type/Mode/Output columns are gone. Each cell reads in the
   attribute's own terms — pan and tilt in degrees with 0° at the middle,

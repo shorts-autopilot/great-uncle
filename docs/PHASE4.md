@@ -25,7 +25,7 @@ Undo: 14 steps | Redo: 0 steps
 ```
 
 - **Snapshots, not inverses.** A snapshot is the whole validated show, so undo
-  restores fixtures, palettes, cues, groups, worlds, filters, effects, masters
+  restores fixtures, presets, cues, groups, worlds, filters, effects, masters
   and timecode events together. There is no per-feature inverse to get wrong.
 - **Only real changes.** A command that fails or leaves the show identical
   records nothing. A new edit after an undo drops the redo branch, like an

@@ -18,7 +18,7 @@ for:
 | 10 cue-editing safety | **built** — cue `blocked`/`shield`, `Sequence::rebase`, `Update`, `Store … Merge`/`Replace`, `Cue n Move`/`Copy`/`Show`, `Delete Cue` names a blocking timecode event, show v9 |
 | 09 blind, preview and highlight | **built** — desk `blind`/`highlight` and a transient preview, `Blind [Off]`, `Preview [Cue n] [Sequence n]` / `Preview Off`, `Highlight [Off]`, highlight as a render-stage override that no store can capture |
 | 08 16-bit attributes and channel sets | **built** — `Channel.fine_offset`, one 16-bit interpolation split into coarse and fine bytes, `raw16_from_level` / `level_from_raw16`, named sets addressable by index or exact name, slot-collision validation, show v10 |
-| 11 patch tools and reports | **built** — atomic `Clone Fixture … Count … Step …`, read-only `Patch Check` with gap/overlap/overflow reporting, `Patch Import` / `Report Patch` through a minimal CSV, `Report Cues|Palettes|Status|Show`, `--check` |
+| 11 patch tools and reports | **built** — atomic `Clone Fixture … Count … Step …`, read-only `Patch Check` with gap/overlap/overflow reporting, `Patch Import` / `Report Patch` through a minimal CSV, `Report Cues|Presets|Status|Show`, `--check` |
 | 14 effects, BPM and multi-attribute waveforms | **built** — `EffectTarget` list with per-target size and phase, `BeatDivision` musical rates evaluated against desk tempo, `Tempo` / `Tap Tempo`, target/rate editing commands, show v11 |
 | 15 external timecode and tracks | **built** — timecode `source` (`Internal`, `Mtc "port"`, `Osc`), named tracks with cue/effect actions, markers, MTC quarter/full-frame decoding with drop-frame maths, ±2-frame following with locate/stall/stop, show v12 |
 | 12 OSC and web remote | **built** — inbound OSC 1.0 codec with bundles, ten address mappings plus OSC timecode, token-protected HTTP page/state/command/SSE, bounded dispatch queue, `Status` counters; no format change |
@@ -121,7 +121,7 @@ Every design in this set is careful about which of these it writes:
 | **Desk** | `Desk`, `.oldesk` | programming, handles, transport, locks | yes, on `Save` and autosave |
 | **Session** | process memory only | the output runtime | never |
 
-- **Show** is what you programmed: fixture types, patch, palettes, cues,
+- **Show** is what you programmed: fixture types, patch, presets, cues,
   sequences, groups, worlds, filters, effects, timecode, fixture home values.
 - **Desk** is where the handles are and what you are doing now: selection,
   programmer values, active world and filter, master and fader positions,
@@ -174,6 +174,7 @@ for every older version. This is the schedule the designs assume.
 | show v14 | universe input `merge`, `priority`, `loss`, `input_timeout_ms`, `input_trigger` | 21 |
 | show v15 | fixture `invert` | 18 (Patch window) |
 | show v16 | fixture `position` | 26 |
+| show v17 | preset pool key is `presets`; older files migrate on load | presets rename |
 | desk v1 | programmer, selection, world/filter, masters, run positions | 03 |
 
 The desk file is additive: later items add `#[serde(default)]` fields without a

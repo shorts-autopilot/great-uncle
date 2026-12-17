@@ -18,7 +18,7 @@
 //! * [`command`] — lexer and parser for the command line.
 //! * [`color`] — colour names, spaces and the three fixture colour systems.
 //! * [`levels`] — normalised level maps shared by every layer.
-//! * [`palette`] — typed preset pools.
+//! * [`preset`] — typed preset pools.
 //! * [`playback`] — cues, sequences, executors and running fades.
 //! * [`pools`] — groups, worlds and filters.
 //! * [`effect`] — stored waveforms and the running effect layer.
@@ -49,10 +49,10 @@ pub mod matricks;
 pub mod mtc;
 pub mod mvr;
 pub mod output;
-pub mod palette;
 pub mod patch;
 pub mod playback;
 pub mod pools;
+pub mod preset;
 pub mod registry;
 pub mod render;
 pub mod show;
@@ -78,9 +78,9 @@ pub use output::{
     InputBinding, InputSignal, InputStatus, OutputStatus, RemoteStatus, Runtime, RuntimeConfig,
     TransportBinding,
 };
-pub use palette::Palette;
 pub use playback::{Cue, Executor, Playback, Sequence, Target};
 pub use pools::{Filter, Group, World};
+pub use preset::Preset;
 pub use show::{DeskSeed, Fixture, LoadReport, RigPosition, Show, Universe, SHOW_VERSION};
 pub use timecode::{
     Action as TimecodeAction, Event as TimecodeEvent, Marker as TimecodeMarker, TimecodePlayer,

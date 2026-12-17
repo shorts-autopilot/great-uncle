@@ -114,8 +114,9 @@ very upstream edit it exists to block; `Cue n Shield` lists what is shielded and
 `Sequence` listing and in `Cue n Show`, which prints the cue's absolute state —
 the look it actually produces, not the stored delta.
 
-`Update [Cue n] [Sequence n]` merges the programmer's touched attributes into a
-cue, defaulting to the cue that sequence is running, without retyping the list.
+`Update [Cue n] [Sequence n]` merges every value in the current programmer into
+a cue, defaulting to the cue that sequence is running, without retyping the
+list. Attributes absent from the programmer keep their tracked values.
 `Store Cue n` now merges by default, keeping values the cue already held;
 `Store Cue n Replace` keeps exactly what the programmer has. `Cue n Move m` and
 `Cue n Copy m [Sequence s]` renumber or copy a cue, timing and shields included,
@@ -427,7 +428,7 @@ each selected fixture's system, components and hex. The desktop Fixture Sheet
 shows those same colour attributes as parameter columns — percent levels for
 additive or CMY components, set names for a wheel — so a CMY fixture is no
 longer reported as black. No show or desk field is added; the written values are ordinary
-programmer levels that cues, palettes, undo and the journal already understand.
+programmer levels that cues, presets, undo and the journal already understand.
 
 The model is one sRGB space with a fixed named table. It is not a gel library
 and not a colour-managed pipeline: a wheel set is matched by its name, and a
@@ -639,6 +640,20 @@ What is deliberately missing: fixture rotation, stage presets, MVR matrix,
 truss or mesh import, pixel mapping, saved cameras, render-quality settings and
 shadow quality. The painter sorts translucent shapes back to front, so
 overlapping beams can order imperfectly where a depth pass would not.
+
+## Presets and update clarity
+
+Every lighting preset is now called a **Preset** everywhere: commands are
+`Store Preset`, `At Preset`, `Delete Preset`, `Preset`/`Presets`, and
+`Report Presets`; the show field and API use `Preset`/`presets`. Show format
+v17 writes `presets`, and a v16 or older show migrates its old preset-pool key
+on load. The retired pool name is gone from code, commands and docs.
+
+`Update Cue` reads the whole current programmer. The earlier design wording
+called these "touched attributes", but the desk has no separate touched-set
+state. Attributes present in the programmer are merged into the cue; attributes
+absent from it keep their tracked values. The `Update` tests now state and
+prove that behavior.
 
 ## Known limitations
 

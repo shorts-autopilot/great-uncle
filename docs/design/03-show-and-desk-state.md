@@ -61,7 +61,7 @@ pub struct Desk {
 
 `Show` keeps exactly what a different desk would need to reproduce the
 programming: types, universes, fixtures (number, name, type, mode, patch,
-`home` later), palettes, sequences, executors (number, sequence, name), groups
+`home` later), presets, sequences, executors (number, sequence, name), groups
 (number, name, fixtures), worlds, filters, effects, timecodes. It loses
 `Fixture.levels`, `grand_master`, `rate_master`, `Group.master` and
 `Executor.fader`.
@@ -94,7 +94,7 @@ pub struct Engine {
 programmer now comes from `desk.programmer`; playback levels still come from
 `Playback::output()`.
 
-`set_level`, `clear`, `off` and `apply_palette` write `desk.programmer` and do
+`set_level`, `clear`, `off` and `apply_preset` write `desk.programmer` and do
 **not** call `mutate`: they change no show data. They still bump `revision` so
 the output thread re-renders. `store_cue` reads `desk.programmer` where it read
 `fixture.levels`, and captures through the filter exactly as today.

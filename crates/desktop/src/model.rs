@@ -53,7 +53,7 @@ pub fn playback_command(sequence: u16, action: &str) -> String {
 /// The command an action on a pool row writes.
 pub fn pool_command(kind: &str, number: u16, detail: &str, active: bool) -> String {
     match kind {
-        "Palette" => format!("At Palette {detail} {number}"),
+        "Preset" => format!("At Preset {detail} {number}"),
         "Group" => format!("Group {number}"),
         "World" => {
             if active {
@@ -82,8 +82,8 @@ pub fn pool_command(kind: &str, number: u16, detail: &str, active: bool) -> Stri
 
 /// The command that removes a pool entry.
 pub fn delete_command(kind: &str, number: u16, detail: &str) -> String {
-    if kind == "Palette" {
-        format!("Delete Palette {detail} {number}")
+    if kind == "Preset" {
+        format!("Delete Preset {detail} {number}")
     } else {
         format!("Delete {kind} {number}")
     }
@@ -301,8 +301,8 @@ mod tests {
     #[test]
     fn pool_rows_map_to_use_and_delete_commands() {
         assert_eq!(
-            pool_command("Palette", 2, "Color", false),
-            "At Palette Color 2"
+            pool_command("Preset", 2, "Color", false),
+            "At Preset Color 2"
         );
         assert_eq!(pool_command("Group", 3, "", false), "Group 3");
         assert_eq!(pool_command("World", 1, "", true), "World All");
@@ -310,8 +310,8 @@ mod tests {
         assert_eq!(pool_command("Effect", 3, "", false), "Effect 3 On");
         assert_eq!(pool_command("Effect", 3, "", true), "Effect 3 Off");
         assert_eq!(
-            delete_command("Palette", 2, "Color"),
-            "Delete Palette Color 2"
+            delete_command("Preset", 2, "Color"),
+            "Delete Preset Color 2"
         );
         assert_eq!(delete_command("Group", 2, ""), "Delete Group 2");
     }

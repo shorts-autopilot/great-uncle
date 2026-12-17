@@ -1,6 +1,6 @@
 # Phase 1 — engine, show file and DMX output
 
-> Phase 2 has since added palettes, cues, sequences and executor faders, and the
+> Phase 2 has since added presets, cues, sequences and executor faders, and the
 > show format is version 2. This page records Phase 1 as delivered; see
 > [`PHASE2.md`](PHASE2.md) for the current programming and playback model.
 

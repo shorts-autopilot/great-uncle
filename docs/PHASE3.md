@@ -1,6 +1,6 @@
 # Phase 3 — groups, worlds, filters, masters and effects
 
-Phase 2 gave the desk a programmer, palettes, cues and executor faders. Phase 3
+Phase 2 gave the desk a programmer, presets, cues and executor faders. Phase 3
 adds the layer that makes a rig manageable: **groups** to address it, **worlds**
 and **filters** to fence off parts of it, **masters** to scale it, and
 **effects** to animate it. Everything still goes through the same command line
@@ -33,7 +33,7 @@ Fixture 1 Thru 4 At 40
 Store Group 1 "All"        capture the selection
 Group 1                    select its fixtures
 Group 1 At 50              set Dimmer on the whole group
-Group 1 At Palette Color 2  apply a palette to the group
+Group 1 At Preset Color 2  apply a preset to the group
 Group 1 Full / Group 1 Off
 Delete Group 1
 Group                      list groups, fixtures and masters
@@ -68,7 +68,7 @@ numbers and the world's name, and stores capture only fixtures inside the world.
 every programmer value.
 
 A **filter** limits which *features* may be programmed. Features are the same
-pools palettes use (the head of the GDTF attribute, so `Dimmer` and `Color`).
+pools presets use (the head of the GDTF attribute, so `Dimmer` and `Color`).
 
 ```
 Store Filter 1 "Intensity" Dimmer Color
@@ -80,8 +80,8 @@ Filter                     list filters and which one is active
 While a filter is active:
 
 - setting an attribute outside it is refused;
-- applying a palette whose pool is outside it is refused;
-- a cue or palette captures only the attributes it allows.
+- applying a preset whose pool is outside it is refused;
+- a cue or preset captures only the attributes it allows.
 
 World and filter are independent and can be active together. They are console
 state, not show data, so they start off after a load. Filter granularity is the
@@ -136,7 +136,7 @@ programmed level**. For a full black-to-full sweep, set the base to 100% and the
 size to 100% (or 0% base and 50% size for a 0–50% pulse).
 
 An effect is **live**: it runs on top of the show, does not write cues or
-palettes, and its running state is not saved with the show. Cues therefore
+presets, and its running state is not saved with the show. Cues therefore
 capture the static look; effects are re-applied by the operator (or a future cue
 effect column). Starting an effect that is already running replaces its fixture
 list and restarts its phase.
@@ -163,7 +163,7 @@ stay unambiguous feature names.
 
 The show file is now version 3. New sections are `groups`, `worlds`, `filters`,
 `effects`, `grand_master` and `rate_master`; all of them default, so version 1
-and version 2 documents still load and are upgraded on read (v1 had no palettes,
+and version 2 documents still load and are upgraded on read (v1 had no presets,
 sequences or executors either). Validation covers every new pool:
 
 - group: non-zero unique number, no duplicate fixture, master in 0..=1;

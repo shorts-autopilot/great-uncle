@@ -298,7 +298,7 @@ owned vector.
 - No fixture rotation, arrangement/calibration tool, MVR matrix/truss/mesh
   import, pixel mapping or multiple stages.
 - No new dependency, no `unsafe`, no GL work and no change to DMX output, cues,
-  palettes or render timing.
+  presets or render timing.
 - Positions are show data; cameras are session UI state. There is no command
   that moves a camera and no camera in the show file.
 - The reference image is inspiration only; no grandMA3 artwork is copied.

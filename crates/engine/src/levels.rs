@@ -1,7 +1,7 @@
 //! Normalised level maps.
 //!
 //! A [`Levels`] value is `fixture number → attribute → level (0..=1)`. The same
-//! type carries a programmer state, a cue, a palette and the accumulated output
+//! type carries a programmer state, a cue, a preset and the accumulated output
 //! of a running playback, so every layer speaks in physical values and only the
 //! renderer ever converts to DMX.
 

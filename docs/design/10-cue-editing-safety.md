@@ -92,9 +92,10 @@ Update [Cue <n>] [Sequence <n>]
 - Captures the programmer (through the filter, as `Store` does) and writes it
   into the **named** cue, defaulting to the cue currently running on that
   sequence.
-- The new `cue.levels` are the programmer's values for the touched attributes,
-  merged into the cue's existing delta: attributes the operator did not touch
-  keep their tracked values. This is the "merge by attribute" behaviour every
+- The new `cue.levels` are every value currently in the programmer, merged
+  into the cue's existing delta: attributes absent from the programmer keep
+  their tracked values. There is no separate "touched" set; `Update` reads the
+  whole current programmer. This is the "merge by attribute" behaviour every
   desk has, and it is why `Update` is separate from `Store`.
 - `Update` on a blocked cue writes the absolute state (the cue stays blocked).
 - One undo step; message names the cue and how many values changed.
@@ -169,7 +170,8 @@ from the delta by eye.
   holds its stored level while every other attribute ripples, and removing the
   shield lets the upstream value through; `Unblock` restores delta behaviour;
   replace drops attributes the programmer no longer has.
-- **engine** — `Update Cue 2` merges only touched attributes and is one undo
+- **engine** — `Update Cue 2` merges the whole current programmer while
+  attributes absent from it keep their tracked values, and it is one undo
   step; `Update` with no running cue errors with a hint; re-storing a cue after
   touching one attribute keeps its other values and `Replace` drops them;
   storing into a blocked cue keeps it blocked and absolute; `Move` onto an existing cue is refused naming it;

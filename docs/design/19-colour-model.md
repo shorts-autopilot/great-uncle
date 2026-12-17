@@ -53,7 +53,7 @@ Fixture 3  wheel  set 2 "Red"  #FF0000
 - `Color` follows the mode's own system (additive with white, subtractive, or
   the current wheel set), so the reported colour is the rig's, not an
   assumption.
-- Palettes and cues are untouched: a palette captures the levels the colour
+- Presets and cues are untouched: a preset captures the levels the colour
   command wrote, per fixture type, exactly as before. No show or desk field is
   added, so the show stays v12 and the desk stays v1.
 
@@ -149,7 +149,7 @@ an out-of-range component or an unknown name never reaches the engine.
 ### Rendering and listings
 
 The renderer does not change. Colour is still levels on channels, so 16-bit
-attributes, home, effects, timing, MSO/MIB and palettes all keep working; the
+attributes, home, effects, timing, MSO/MIB and presets all keep working; the
 colour model only decides which attributes to write.
 
 `Stage` remains the single source of rendered values. `Color`'s listing computes
@@ -172,7 +172,7 @@ Fixture 4  unsupported: no additive (ColorAdd_R/G/B), subtractive
 
 ### No format change
 
-Nothing is persisted. Palettes are keyed by fixture type, so an RGB palette
+Nothing is persisted. Presets are keyed by fixture type, so an RGB preset
 still cannot land on a CMY profile; within one type every fixture shares the
 same system. A colour command writes ordinary programmer values, which the
 existing journal, undo, autosave and cue capture already understand.
@@ -223,9 +223,9 @@ existing journal, undo, autosave and cue capture already understand.
   selection with one unsupported fixture fails atomically and leaves the
   programmer empty; an intensity filter refuses the colour and names
   `ColorAdd_R`; `Color` reports the CMY and wheel colours; storing a colour in
-  a palette keeps the fixture's own system.
+  a preset keeps the fixture's own system.
 - **show** — no format change, so there is no new upgrade test; the existing
-  save/load and palette round-trips cover the values the command writes.
+  save/load and preset round-trips cover the values the command writes.
 
 ## Boundaries
 
@@ -246,7 +246,7 @@ existing journal, undo, autosave and cue capture already understand.
   channels `ColorAdd_*` or `ColorSub_*`.
 - **No per-fixture colour calibration.** A fixture's DMX levels are assumed to
   match the desk's sRGB space.
-- **No abstract palette colours.** Palettes remain type-keyed physical levels,
+- **No abstract preset colours.** Presets remain type-keyed physical levels,
   which is what keeps them honest across different colour systems.
 
 ## Risks

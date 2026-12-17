@@ -133,7 +133,7 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | **Sequence Sheet** | `Listings.playback` | Select sequence, Go |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
 | **Pools** | `Listings.pools` | Use/Off, delete |
-| **Presets** | pool rows where kind is `Palette` | Use/Off, delete |
+| **Presets** | pool rows where kind is `Preset` | Use/Off, delete |
 | **Groups** | pool rows where kind is `Group` | Use/Off, delete |
 | **Worlds** | pool rows where kind is `World` | Use/Off, delete |
 | **Filters** | pool rows where kind is `Filter` | Use/Off, delete |
@@ -161,8 +161,8 @@ are deliberately deferred until their data or surface exists.
 |---|---|---|
 | **Common** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
 | **Data Pools** | Groups, Worlds and Filters as filtered pool windows; Sequences through Sequence Sheet; Timecodes through Timecode Viewer; Effects through the existing effect pool | Bitmaps, Executor Configurations, Generators, Layouts, Macros, MAtricks, Pages, Plugins, Quickeys, Shapes, Timers — each needs its chapter's data model |
-| **Presets** | One generic Presets window over the existing palette pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, Video — this engine has one palette pool, not the feature-group and media pools |
-| **Pools** | The five live pool kinds: palette, group, world, filter and effect | Show data: Appearances, Data Pools, Gels, Scribbles, Tags, Timecode Slots, Universes, Users. Media: Gobos, Images, Meshes, Sounds, Symbols, Videos. User profile: Cameras, Encoder Bars, Render Qualities, Views — all need resource/media stores or a user profile |
+| **Presets** | One generic Presets window over the existing preset pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, Video — this engine has one preset pool, not the feature-group and media pools |
+| **Pools** | The five live pool kinds: preset, group, world, filter and effect | Show data: Appearances, Data Pools, Gels, Scribbles, Tags, Timecode Slots, Universes, Users. Media: Gobos, Images, Meshes, Sounds, Symbols, Videos. User profile: Cameras, Encoder Bars, Render Qualities, Views — all need resource/media stores or a user profile |
 | **Tools** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, layout/media or RDM state |
 | **More** | Playbacks (the desk's fader surface), Masters, Running Playbacks and Command Line History | Bars: Align Bar, command wing Bar, Selection Bar, Step Bar. Playback: Custom Master Section, Xkeys. Info and system: Help, Info, Message Center, Oops, System Info, System Monitor, Trackpad — need bar surfaces, a custom-master editor, help/system data or the message/overlay model |
 | **All** | The 19 supported windows, sorted alphabetically like the manual | The union of every deferred name above |
@@ -261,7 +261,9 @@ fixture (`Patch Fixture n At 1.101 Type "..." Mode "..." Name "..."`), so the
 new fixtures appear in the table through the same command path as the terminal.
 
 Invert flags are show data. Show format v15 added the per-fixture `invert`
-block, and v16 adds the per-fixture `position`; older documents load with every
+block, v16 adds the per-fixture `position`, and v17 renames the preset pool's
+JSON key to `presets`; v16 and older documents migrate on load, and older
+documents load with every
 flag off and every fixture at the origin. The DMX flags flip the rendered Pan
 and Tilt bytes; the encoder flags are stored for encoder surfaces and are not applied by the Encoder Bar yet.
 
