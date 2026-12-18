@@ -296,11 +296,16 @@ pub fn channel_for(offset: u16, attribute: &str, name: &str) -> Channel {
     } else {
         1.0
     };
+    let default_raw = if crate::fixture_type::is_additive_colour(attribute) {
+        255
+    } else {
+        0
+    };
     Channel {
         offset,
         fine_offset: None,
         attribute: attribute.trim().to_string(),
-        default_raw: 0,
+        default_raw,
         functions: vec![crate::fixture_type::ChannelFunction {
             name: if name.trim().is_empty() {
                 attribute.trim().to_string()

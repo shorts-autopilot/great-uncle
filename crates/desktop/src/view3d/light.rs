@@ -1,35 +1,42 @@
 //! Headless light renderer for the 3D Viewer.
 //!
 //! One tile is rendered into a linear-light buffer with a depth buffer. Solid
-//! geometry is drawn first. Beams, floor images and gobo projections are then
-//! accumulated additively from the same cone model, so a pool cannot disagree
-//! with the beam above it. The finished image is tone-mapped to sRGB and drawn
-//! by egui as a single clipped texture.
+//! geometry, floor pools and fixture bodies render at the tile's true display
+//! resolution, so grid lines, bodies and gobo images stay crisp. The soft
+//! volumetric shafts render at an adaptive resolution and are added with
+//! bilinear filtering. The finished image is tone-mapped to sRGB and drawn by
+//! egui as a single clipped texture.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use openlight_app::RigFixture;
 
-use super::{
-    beam_model, BeamModel, BeamOptics, Camera, Vec3, Viewport, FOV_DEGREES, NEAR_PLANE,
-    SHARP_EDGE_SOFTNESS,
-};
+use super::{beam_model, BeamModel, BeamOptics, Camera, Vec3, FOV_DEGREES, NEAR_PLANE};
 
 const GROUND_MIN: f64 = -12.0;
 const GROUND_MAX: f64 = 12.0;
 const GRID_STEP: f64 = 1.0;
+/// Half-width in metres of a floor grid line. At typical working distances the
+/// anti-aliased line is about one pixel wide.
+const GRID_HALF_WIDTH: f64 = 0.004;
 const BODY_HALF: Vec3 = Vec3::new(0.14, 0.14, 0.11);
-const MAX_TILE_PIXELS: f64 = 64_000.0;
+/// Normal tiles render at their true display pixel size. Very large tiles are
+/// bounded here so a 4K maximised viewer cannot demand unbounded memory.
+const MAX_TILE_PIXELS: f64 = 3_000_000.0;
 const VOLUME_DENSITY: f64 = 0.55;
 const EXPOSURE: f64 = 3.0;
 const SURFACE_GAIN: f64 = 0.85;
 const BODY_SURFACE_GAIN: f64 = 0.40;
-const COARSE_BLOCK: usize = 8;
+const BODY_SURFACE_VIEW_LIMIT: usize = 256;
+const GOBO_SIZE: usize = 256;
+const GOBO_LEVELS: usize = 33;
+const SRGB_LUT_SIZE: usize = 8192;
 /// Cached nine-tap disk: offsets are in units of the blur radius and weights
-/// sum to 1. The five blur levels per gobo are built once when first used.
+/// sum to 1. The blur levels per gobo are built once when first used.
 const BLUR_TABLE: [(f64, f64, f64); 9] = [
     (0.0, 0.0, 0.20),
     (1.0, 0.0, 0.14),
@@ -73,34 +80,16 @@ impl LightImage {
     }
 }
 
-/// Choose an internal render size that keeps large tiles and large rigs inside
-/// a stable pixel budget. The texture is stretched to the tile by the GPU.
-pub fn render_size(width: f32, height: f32, rig: &[RigFixture]) -> (usize, usize) {
+/// Choose the internal render size in pixels. A normal tile keeps every
+/// display pixel; only extremely large tiles are bounded, and the short side
+/// stays at least 12 pixels. The aspect ratio is always preserved.
+pub fn render_size(width: f32, height: f32) -> (usize, usize) {
     let width = f64::from(width.max(1.0));
     let height = f64::from(height.max(1.0));
-    let mut scale = (MAX_TILE_PIXELS / (width * height)).sqrt().min(1.0);
-    let lit = rig
-        .iter()
-        .filter(|fixture| {
-            fixture.error.is_none() && fixture.dimmer > 0.001 && fixture.position.z > 0.0
-        })
-        .count()
-        .max(1);
-    if lit > 64 {
-        scale *= (64.0 / lit as f64).sqrt();
-    }
-    if lit > 512 {
-        // Very large rigs step down once more; every beam still gets its
-        // floor pool and shaft, just at a coarser internal resolution.
-        scale *= (512.0 / lit as f64).sqrt();
-    }
-    if lit > 1024 {
-        scale *= (1024.0 / lit as f64).sqrt();
-    }
-    // One uniform scale keeps the tile aspect exact. The short side never
-    // drops below 12 internal pixels.
-    let min_scale = 12.0 / width.min(height).max(1.0);
-    let scale = scale.min(1.0).max(min_scale);
+    let scale = (MAX_TILE_PIXELS / (width * height))
+        .sqrt()
+        .min(1.0)
+        .max((12.0 / width.min(height).max(1.0)).min(1.0));
     (
         ((width * scale).round() as usize).max(12),
         ((height * scale).round() as usize).max(12),
@@ -115,7 +104,9 @@ struct SceneKey {
     body: u64,
 }
 
-/// Cached camera basis and ray table data for one tile size.
+/// Cached camera basis for one tile size. Rays are not normalised: their
+/// forward component is one, so the ray parameter is camera depth. Avoiding a
+/// square root per ray makes full-resolution rendering much faster.
 struct Projection {
     camera: Camera,
     width: usize,
@@ -125,30 +116,71 @@ struct Projection {
     right: Vec3,
     up: Vec3,
     tan_half: f64,
+    aspect: f64,
+    x_step: Vec3,
 }
 
 impl Projection {
     fn new(camera: Camera, width: usize, height: usize) -> Self {
+        let tan_half = (FOV_DEGREES.to_radians() / 2.0).tan();
+        let aspect = width as f64 / height as f64;
+        Self::scaled(camera, width, height, tan_half, aspect)
+    }
+
+    fn scaled(camera: Camera, width: usize, height: usize, tan_half: f64, aspect: f64) -> Self {
+        let right = camera.right();
+        let up = camera.up();
         Self {
             camera,
             width,
             height,
             origin: camera.position,
             forward: camera.forward(),
-            right: camera.right(),
-            up: camera.up(),
-            tan_half: (FOV_DEGREES.to_radians() / 2.0).tan(),
+            right,
+            up,
+            tan_half,
+            aspect,
+            x_step: right * (2.0 * tan_half * aspect / width as f64),
         }
     }
 
-    fn ray(&self, px: usize, py: usize) -> Vec3 {
-        let x =
-            ((px as f64 + 0.5) / self.width as f64 * 2.0 - 1.0) * self.tan_half * self.width as f64
-                / self.height as f64;
+    fn row_ray(&self, px: usize, py: usize) -> Vec3 {
+        let x = ((px as f64 + 0.5) / self.width as f64 * 2.0 - 1.0) * self.tan_half * self.aspect;
         let y = (1.0 - (py as f64 + 0.5) / self.height as f64 * 2.0) * self.tan_half;
-        (self.forward + self.right * x + self.up * y)
-            .normalized()
-            .unwrap_or(self.forward)
+        self.forward + self.right * x + self.up * y
+    }
+
+    /// Project one point into normalised tile coordinates using the cached
+    /// camera basis. Hull building calls this many times per beam, so it must
+    /// not rebuild the camera basis for every point.
+    fn project_normalized(&self, point: Vec3) -> Option<(f64, f64)> {
+        let relative = point - self.origin;
+        let depth = relative.dot(self.forward);
+        if !depth.is_finite() || depth <= NEAR_PLANE {
+            return None;
+        }
+        let x = relative.dot(self.right) / (depth * self.tan_half * self.aspect);
+        let y = relative.dot(self.up) / (depth * self.tan_half);
+        Some((0.5 + 0.5 * x, 0.5 - 0.5 * y))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Palette {
+    background: [f64; 3],
+    ground: [f64; 3],
+    grid: [f64; 3],
+    centre: [f64; 3],
+}
+
+impl Palette {
+    fn new() -> Self {
+        Self {
+            background: srgb(5, 6, 9),
+            ground: srgb(11, 13, 17),
+            grid: srgb(20, 24, 31),
+            centre: srgb(20, 31, 26),
+        }
     }
 }
 
@@ -157,6 +189,18 @@ struct SolidScene {
     depth: Vec<f64>,
     normals: Vec<Vec3>,
     owner: Vec<usize>,
+    body_pixels: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Copy)]
+struct ScreenBody {
+    fixture_index: usize,
+    min: Vec3,
+    max: Vec3,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
 }
 
 /// Reusable renderer state. The solid floor and fixture bodies stay cached
@@ -169,7 +213,7 @@ pub struct SceneRenderer {
 }
 
 impl SceneRenderer {
-    /// Render one tile. `width` and `height` are internal pixels; the camera's
+    /// Render one tile. `width` and `height` are display pixels; the camera's
     /// field of view and aspect match the on-screen tile.
     pub fn render(
         &mut self,
@@ -204,6 +248,69 @@ pub fn render_scene(rig: &[RigFixture], camera: Camera, width: usize, height: us
     SceneRenderer::default().render(rig, camera, width, height)
 }
 
+fn worker_count(height: usize, pixels: usize) -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    if pixels >= 180_000 && height >= cores * 8 {
+        cores.min(height)
+    } else {
+        1
+    }
+}
+
+/// Run row-band work on a small dynamic pool directly into an output slice.
+/// Workers claim the next band under a short lock, split its rows off, and do
+/// the heavy work outside the lock. This avoids one allocation and copy per
+/// band, and small bands keep the lower screen rows balanced across workers.
+fn parallel_bands_mut<T, F>(
+    out: &mut [T],
+    row_width: usize,
+    height: usize,
+    threads: usize,
+    band_rows: usize,
+    render: F,
+) where
+    T: Send,
+    F: Fn(&mut [T], usize, usize) + Sync,
+{
+    if height == 0 || row_width == 0 {
+        return;
+    }
+    let total = row_width.saturating_mul(height).min(out.len());
+    let out = &mut out[..total];
+    let band_rows = band_rows.max(1);
+    if threads <= 1 || height <= band_rows {
+        render(out, 0, height);
+        return;
+    }
+    let cursor: Mutex<(usize, &mut [T])> = Mutex::new((0, out));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let cursor = &cursor;
+            let render = &render;
+            scope.spawn(move || loop {
+                let (y0, y1, band) = {
+                    let mut guard = cursor
+                        .lock()
+                        .expect("band cursor lock must not be poisoned");
+                    let next = guard.0;
+                    if next >= height {
+                        break;
+                    }
+                    let y1 = (next + band_rows).min(height);
+                    let remaining: &mut [T] = std::mem::take(&mut guard.1);
+                    let (band, rest) = remaining.split_at_mut((y1 - next) * row_width);
+                    *guard = (y1, rest);
+                    (next, y1, band)
+                };
+                render(band, y0, y1);
+            });
+        }
+    });
+}
+
 fn solid_fingerprint(rig: &[RigFixture]) -> u64 {
     let mut hasher = DefaultHasher::new();
     rig.len().hash(&mut hasher);
@@ -227,52 +334,95 @@ fn render_solid(rig: &[RigFixture], projection: &Projection) -> SolidScene {
     let width = projection.width;
     let height = projection.height;
     let pixels = width * height;
-    let background = srgb(5, 6, 9);
-    let ground = srgb(11, 13, 17);
-    let grid = srgb(30, 35, 43);
-    let grid_centre = srgb(48, 118, 76);
-    let mut colour = vec![background; pixels];
+    let mut colour = vec![[0.0_f64; 3]; pixels];
     let mut depth = vec![f64::INFINITY; pixels];
     let mut normals = vec![Vec3::Z; pixels];
     let mut owner = vec![usize::MAX; pixels];
-    let origin = projection.origin;
-    let forward = projection.forward;
-
-    // Floor and grid first, then fixture bodies with a z-buffer.
+    let bodies = screen_bodies(rig, projection);
+    let threads = worker_count(height, pixels);
+    if threads <= 1 {
+        render_solid_band(
+            rig,
+            projection,
+            &bodies,
+            0,
+            height,
+            &mut colour,
+            &mut depth,
+            &mut normals,
+            &mut owner,
+        );
+    } else {
+        struct SolidCursor<'a> {
+            y: usize,
+            colour: &'a mut [[f64; 3]],
+            depth: &'a mut [f64],
+            normals: &'a mut [Vec3],
+            owner: &'a mut [usize],
+        }
+        let band_rows = (height / (threads * 8)).clamp(4, 10);
+        let cursor = Mutex::new(SolidCursor {
+            y: 0,
+            colour: &mut colour,
+            depth: &mut depth,
+            normals: &mut normals,
+            owner: &mut owner,
+        });
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                let cursor = &cursor;
+                let bodies = &bodies;
+                scope.spawn(move || loop {
+                    let (y0, y1, c, d, n, o) = {
+                        let mut guard =
+                            cursor.lock().expect("solid band lock must not be poisoned");
+                        let y0 = guard.y;
+                        if y0 >= height {
+                            break;
+                        }
+                        let y1 = (y0 + band_rows).min(height);
+                        let count = (y1 - y0) * width;
+                        let c_all = std::mem::take(&mut guard.colour);
+                        let (c, c_rest) = c_all.split_at_mut(count);
+                        guard.colour = c_rest;
+                        let d_all = std::mem::take(&mut guard.depth);
+                        let (d, d_rest) = d_all.split_at_mut(count);
+                        guard.depth = d_rest;
+                        let n_all = std::mem::take(&mut guard.normals);
+                        let (n, n_rest) = n_all.split_at_mut(count);
+                        guard.normals = n_rest;
+                        let o_all = std::mem::take(&mut guard.owner);
+                        let (o, o_rest) = o_all.split_at_mut(count);
+                        guard.owner = o_rest;
+                        guard.y = y1;
+                        (y0, y1, c, d, n, o)
+                    };
+                    render_solid_band(rig, projection, bodies, y0, y1, c, d, n, o);
+                });
+            }
+        });
+    }
+    let mut body_pixels = Vec::new();
     for py in 0..height {
         for px in 0..width {
-            let index = py * width + px;
-            let direction = projection.ray(px, py);
-            if direction.z < -1e-6 {
-                let distance = -origin.z / direction.z;
-                if distance > NEAR_PLANE && distance.is_finite() {
-                    let point = origin + direction * distance;
-                    let mut base = ground;
-                    if point.x >= GROUND_MIN
-                        && point.x <= GROUND_MAX
-                        && point.y >= GROUND_MIN
-                        && point.y <= GROUND_MAX
-                    {
-                        let near_x =
-                            (point.x - (point.x / GRID_STEP).round() * GRID_STEP).abs() < 0.018;
-                        let near_y =
-                            (point.y - (point.y / GRID_STEP).round() * GRID_STEP).abs() < 0.018;
-                        if point.x.abs() < 0.025 && point.y.abs() < 0.025 {
-                            base = grid_centre;
-                        } else if near_x || near_y {
-                            base = grid;
-                        }
-                    }
-                    colour[index] = base;
-                    depth[index] = distance;
-                    normals[index] = Vec3::Z;
-                }
+            if owner[py * width + px] != usize::MAX {
+                body_pixels.push((px, py));
             }
         }
     }
+    SolidScene {
+        colour,
+        depth,
+        normals,
+        owner,
+        body_pixels,
+    }
+}
 
-    let camera = projection.camera;
-    let viewport = Viewport::new(0.0, 0.0, width as f32, height as f32);
+fn screen_bodies(rig: &[RigFixture], projection: &Projection) -> Vec<ScreenBody> {
+    let width = projection.width;
+    let height = projection.height;
+    let mut bodies = Vec::new();
     for (fixture_index, fixture) in rig.iter().enumerate() {
         let centre = Vec3::new(fixture.position.x, fixture.position.y, fixture.position.z);
         let min = centre - BODY_HALF;
@@ -282,38 +432,117 @@ fn render_solid(rig: &[RigFixture], projection: &Projection) -> SolidScene {
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
+        let mut clipped = false;
         for corner in corners {
-            if let Some(point) = camera.project(corner, viewport) {
-                min_x = min_x.min(point.x);
-                max_x = max_x.max(point.x);
-                min_y = min_y.min(point.y);
-                max_y = max_y.max(point.y);
+            match projection.project_normalized(corner) {
+                Some((nx, ny)) => {
+                    let sx = (nx * width as f64) as f32;
+                    let sy = (ny * height as f64) as f32;
+                    min_x = min_x.min(sx);
+                    max_x = max_x.max(sx);
+                    min_y = min_y.min(sy);
+                    max_y = max_y.max(sy);
+                }
+                None => clipped = true,
             }
         }
-        if !min_x.is_finite()
-            || !min_y.is_finite()
-            || max_x < 0.0
-            || max_y < 0.0
-            || min_x > width as f32
-            || min_y > height as f32
-        {
+        if clipped {
+            bodies.push(ScreenBody {
+                fixture_index,
+                min,
+                max,
+                x0: 0,
+                x1: width - 1,
+                y0: 0,
+                y1: height - 1,
+            });
+            continue;
+        }
+        if max_x < 0.0 || max_y < 0.0 || min_x > width as f32 || min_y > height as f32 {
             continue;
         }
         let x0 = (min_x.floor() as i64 - 1).clamp(0, width as i64 - 1) as usize;
         let x1 = (max_x.ceil() as i64 + 1).clamp(0, width as i64 - 1) as usize;
         let y0 = (min_y.floor() as i64 - 1).clamp(0, height as i64 - 1) as usize;
         let y1 = (max_y.ceil() as i64 + 1).clamp(0, height as i64 - 1) as usize;
-        for py in y0..=y1 {
-            for px in x0..=x1 {
-                let direction = projection.ray(px, py);
-                if let Some((distance, normal)) = intersect_box(origin, direction, min, max) {
-                    let index = py * width + px;
+        if x0 <= x1 && y0 <= y1 {
+            bodies.push(ScreenBody {
+                fixture_index,
+                min,
+                max,
+                x0,
+                x1,
+                y0,
+                y1,
+            });
+        }
+    }
+    bodies
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_solid_band(
+    rig: &[RigFixture],
+    projection: &Projection,
+    bodies: &[ScreenBody],
+    band_y0: usize,
+    band_y1: usize,
+    colour: &mut [[f64; 3]],
+    depth: &mut [f64],
+    normals: &mut [Vec3],
+    owner: &mut [usize],
+) {
+    let width = projection.width;
+    let height = projection.height;
+    let rows = band_y1 - band_y0;
+    let palette = Palette::new();
+    let origin = projection.origin;
+    let forward = projection.forward;
+    let tan_half = projection.tan_half;
+
+    for local_y in 0..rows {
+        let py = band_y0 + local_y;
+        let mut ray = projection.row_ray(0, py);
+        for px in 0..width {
+            let index = local_y * width + px;
+            colour[index] = palette.background;
+            depth[index] = f64::INFINITY;
+            normals[index] = Vec3::Z;
+            owner[index] = usize::MAX;
+            if ray.z < -1e-6 {
+                let distance = -origin.z / ray.z;
+                if distance > NEAR_PLANE && distance.is_finite() {
+                    let point = origin + ray * distance;
+                    let footprint =
+                        (distance * 2.0 * tan_half / height as f64 / (-ray.z).max(0.15))
+                            .clamp(0.0005, 0.35);
+                    colour[index] = floor_colour(point, footprint, &palette);
+                    depth[index] = distance;
+                }
+            }
+            ray = ray + projection.x_step;
+        }
+    }
+
+    for body in bodies {
+        if body.y1 < band_y0 || body.y0 >= band_y1 {
+            continue;
+        }
+        let fixture = &rig[body.fixture_index];
+        let tint = fixture.color_linear;
+        let rows_start = body.y0.max(band_y0);
+        let rows_end = (body.y1 + 1).min(band_y1);
+        for py in rows_start..rows_end {
+            let local_y = py - band_y0;
+            let mut ray = projection.row_ray(body.x0, py);
+            for px in body.x0..=body.x1 {
+                if let Some((distance, normal)) = intersect_box(origin, ray, body.min, body.max) {
+                    let index = local_y * width + px;
                     if distance > NEAR_PLANE && distance < depth[index] {
                         depth[index] = distance;
                         normals[index] = normal;
-                        owner[index] = fixture_index;
+                        owner[index] = body.fixture_index;
                         let shade = 0.65 + 0.35 * (-normal.dot(forward)).max(0.0);
-                        let tint = fixture.color_linear;
                         colour[index] = [
                             (0.045 + tint[0] * 0.04) * shade,
                             (0.050 + tint[1] * 0.04) * shade,
@@ -321,111 +550,101 @@ fn render_solid(rig: &[RigFixture], projection: &Projection) -> SolidScene {
                         ];
                     }
                 }
+                ray = ray + projection.x_step;
             }
         }
-    }
-    SolidScene {
-        colour,
-        depth,
-        normals,
-        owner,
     }
 }
 
-fn render_light(rig: &[RigFixture], projection: &Projection, solid: &SolidScene) -> LightImage {
-    let width = projection.width;
-    let height = projection.height;
-    let optics_for = |fixture: &RigFixture| BeamOptics {
-        focus_near_m: fixture.optics.focus_near_m,
-        focus_far_m: fixture.optics.focus_far_m,
-        aperture_m: fixture.optics.aperture_m,
+/// Ground colour with thin, anti-aliased one-metre lines and a quiet origin
+/// cross. `footprint` is the approximate world size of one pixel on the floor.
+fn floor_colour(point: Vec3, footprint: f64, palette: &Palette) -> [f64; 3] {
+    if point.x < GROUND_MIN || point.x > GROUND_MAX || point.y < GROUND_MIN || point.y > GROUND_MAX
+    {
+        return palette.ground;
+    }
+    let footprint = footprint.max(1e-4);
+    let inv_footprint = 1.0 / footprint;
+    let half_pixel = footprint * 0.5;
+    let near_x = grid_distance(point.x);
+    let near_y = grid_distance(point.y);
+    let grid_limit = GRID_HALF_WIDTH + half_pixel;
+    let line_x = if near_x < grid_limit {
+        ((grid_limit - near_x) * inv_footprint).clamp(0.0, 1.0)
+    } else {
+        0.0
     };
-    let camera = projection.camera;
-    let mut beams: Vec<PreparedBeam> = Vec::new();
-    for (index, fixture) in rig.iter().enumerate() {
-        if fixture.error.is_some()
-            || fixture.dimmer <= 0.001
-            || fixture.position.z <= 0.0
-            || fixture
-                .color_linear
-                .iter()
-                .all(|channel| *channel <= 0.0001)
-        {
-            continue;
+    let line_y = if near_y < grid_limit {
+        ((grid_limit - near_y) * inv_footprint).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut colour = if line_x > 0.0 || line_y > 0.0 {
+        mix(palette.ground, palette.grid, line_x.max(line_y))
+    } else {
+        palette.ground
+    };
+
+    let arm = 0.24;
+    let cross_limit = GRID_HALF_WIDTH * 1.25 + half_pixel;
+    let mut cross = 0.0_f64;
+    if near_x < cross_limit && point.y.abs() < arm + half_pixel {
+        let coverage = ((cross_limit - near_x) * inv_footprint).clamp(0.0, 1.0);
+        let segment = ((arm + half_pixel - point.y.abs()) * inv_footprint).clamp(0.0, 1.0);
+        cross = cross.max(coverage * segment);
+    }
+    if near_y < cross_limit && point.x.abs() < arm + half_pixel {
+        let coverage = ((cross_limit - near_y) * inv_footprint).clamp(0.0, 1.0);
+        let segment = ((arm + half_pixel - point.x.abs()) * inv_footprint).clamp(0.0, 1.0);
+        cross = cross.max(coverage * segment);
+    }
+    if cross > 0.0 {
+        colour = mix(colour, palette.centre, cross);
+    }
+    colour
+}
+
+fn grid_distance(value: f64) -> f64 {
+    (value - (value / GRID_STEP).round() * GRID_STEP).abs()
+}
+
+#[cfg(test)]
+fn line_coverage(distance: f64, half_width: f64, footprint: f64) -> f64 {
+    ((half_width + footprint * 0.5 - distance) / footprint).clamp(0.0, 1.0)
+}
+
+fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+/// Convex screen polygon in normalised tile coordinates, from 0 to 1.
+struct Hull2D {
+    points: Vec<(f64, f64)>,
+}
+
+impl Hull2D {
+    fn screen() -> Self {
+        Self {
+            points: vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
         }
-        let Some(model) = beam_model(
-            Vec3::new(fixture.position.x, fixture.position.y, fixture.position.z),
-            fixture.pan_degrees,
-            fixture.tilt_degrees,
-            fixture.beam_degrees,
-            fixture.focus,
-            optics_for(fixture),
-        ) else {
-            continue;
-        };
-        let Some(bounds) = beam_bounds(model, camera, width, height) else {
-            continue;
-        };
-        beams.push(PreparedBeam {
-            fixture_index: index,
-            model,
-            colour_beam: Vec3::new(
-                fixture.color_linear[0],
-                fixture.color_linear[1],
-                fixture.color_linear[2],
-            ),
-            dimmer: fixture.dimmer.clamp(0.0, 1.0),
-            gobo: fixture.gobo.clone(),
-            bounds,
-        });
     }
 
-    let volume_samples = if beams.len() <= 64 {
-        3
-    } else if beams.len() <= 512 {
-        2
-    } else {
-        1
-    };
-    let work = width
-        .saturating_mul(height)
-        .saturating_mul(beams.len())
-        .saturating_mul(volume_samples);
-    let cores = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1)
-        .clamp(1, 8);
-    let threads = if work >= 250_000 && height >= cores * 8 {
-        cores.min(height)
-    } else {
-        1
-    };
-    let pixels = if threads == 1 {
-        render_light_band(projection, solid, &beams, volume_samples, 0, height)
-    } else {
-        let band_height = height.div_ceil(threads);
-        let beams_ref = &beams;
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(threads);
-            let mut y0 = 0;
-            while y0 < height {
-                let y1 = (y0 + band_height).min(height);
-                handles.push(scope.spawn(move || {
-                    render_light_band(projection, solid, beams_ref, volume_samples, y0, y1)
-                }));
-                y0 = y1;
-            }
-            let mut pixels = Vec::with_capacity(width * height);
-            for handle in handles {
-                pixels.extend(handle.join().expect("render band thread must not panic"));
-            }
-            pixels
-        })
-    };
-    LightImage {
-        width,
-        height,
-        pixels,
+    fn bbox(&self) -> (f64, f64, f64, f64) {
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for (x, y) in &self.points {
+            min_x = min_x.min(*x);
+            max_x = max_x.max(*x);
+            min_y = min_y.min(*y);
+            max_y = max_y.max(*y);
+        }
+        (min_x, min_y, max_x, max_y)
     }
 }
 
@@ -434,318 +653,996 @@ struct PreparedBeam {
     model: BeamModel,
     colour_beam: Vec3,
     dimmer: f64,
-    gobo: Option<String>,
-    bounds: (usize, usize, usize, usize),
+    gobo: Option<&'static GoboMask>,
+    shaft_hull: Hull2D,
+    shaft_bbox: (f64, f64, f64, f64),
+    surface_spans: Option<BeamSpans>,
+    volume_spans: BeamSpans,
 }
 
-fn render_light_band(
+/// Per-row horizontal spans of a projected polygon in one pixel grid.
+struct BeamSpans {
+    y0: usize,
+    spans: Vec<(usize, usize)>,
+}
+
+impl BeamSpans {
+    fn empty() -> Self {
+        Self {
+            y0: 0,
+            spans: Vec::new(),
+        }
+    }
+
+    fn span(&self, py: usize) -> Option<(usize, usize)> {
+        let index = py.checked_sub(self.y0)?;
+        let (x0, x1) = *self.spans.get(index)?;
+        (x0 <= x1).then_some((x0, x1))
+    }
+}
+
+fn hull_spans(hull: &Hull2D, width: usize, height: usize) -> Option<BeamSpans> {
+    if width == 0 || height == 0 || hull.points.len() < 3 {
+        return None;
+    }
+    let (min_x, min_y, max_x, max_y) = hull.bbox();
+    if max_x < 0.0 || min_x > 1.0 || max_y < 0.0 || min_y > 1.0 {
+        return None;
+    }
+    let y_start = ((min_y * height as f64).floor() as i64 - 2).clamp(0, height as i64 - 1);
+    let y_end = ((max_y * height as f64).ceil() as i64 + 2).clamp(0, height as i64 - 1);
+    let y_start = y_start as usize;
+    let y_end = y_end as usize;
+    let mut spans = Vec::with_capacity(y_end - y_start + 1);
+    let mut any = false;
+    for py in y_start..=y_end {
+        let yc = (py as f64 + 0.5) / height as f64;
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for index in 0..hull.points.len() {
+            let a = hull.points[index];
+            let b = hull.points[(index + 1) % hull.points.len()];
+            let crosses = (a.1 <= yc && b.1 > yc) || (b.1 <= yc && a.1 > yc);
+            if crosses {
+                let t = (yc - a.1) / (b.1 - a.1);
+                let x = a.0 + (b.0 - a.0) * t;
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+        }
+        if lo.is_finite() && hi.is_finite() {
+            let x0 = ((lo * width as f64 - 2.0).floor() as i64).clamp(0, width as i64 - 1);
+            let x1 = ((hi * width as f64 + 2.0).ceil() as i64).clamp(0, width as i64 - 1);
+            spans.push((x0 as usize, x1 as usize));
+            any = true;
+        } else {
+            spans.push((usize::MAX, 0));
+        }
+    }
+    any.then_some(BeamSpans { y0: y_start, spans })
+}
+
+fn convex_hull(points: &mut Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    points.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+    if points.len() <= 2 {
+        return points.clone();
+    }
+    let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let mut lower: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+    for &point in points.iter() {
+        while lower.len() >= 2
+            && cross(lower[lower.len() - 2], lower[lower.len() - 1], point) <= 0.0
+        {
+            lower.pop();
+        }
+        lower.push(point);
+    }
+    let mut upper: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+    for &point in points.iter().rev() {
+        while upper.len() >= 2
+            && cross(upper[upper.len() - 2], upper[upper.len() - 1], point) <= 0.0
+        {
+            upper.pop();
+        }
+        upper.push(point);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+#[derive(Clone, Copy)]
+struct HullQuality {
+    rings: &'static [f64],
+    shaft_segments: usize,
+    floor_segments: usize,
+}
+
+const HULL_NORMAL: HullQuality = HullQuality {
+    rings: &[0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0],
+    shaft_segments: 12,
+    floor_segments: 32,
+};
+const HULL_MEDIUM: HullQuality = HullQuality {
+    rings: &[0.15, 0.35, 0.55, 0.75, 1.0],
+    shaft_segments: 8,
+    floor_segments: 16,
+};
+const HULL_COARSE: HullQuality = HullQuality {
+    rings: &[0.2, 0.45, 0.7, 1.0],
+    shaft_segments: 8,
+    floor_segments: 12,
+};
+
+fn hull_quality(rig_len: usize) -> HullQuality {
+    if rig_len > 1024 {
+        HULL_COARSE
+    } else if rig_len > 256 {
+        HULL_MEDIUM
+    } else {
+        HULL_NORMAL
+    }
+}
+
+/// Cached unit circle samples: 6, 8, 12, 16 and 32 divisions are supported
+/// without recomputing sin/cos for every beam.
+fn ring_samples(segments: usize) -> (&'static [(f64, f64)], usize) {
+    static TABLE_12: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+    static TABLE_32: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
+    let build = |count: usize| {
+        (0..count)
+            .map(|index| {
+                let (sin_a, cos_a) =
+                    (std::f64::consts::TAU * index as f64 / count as f64).sin_cos();
+                (cos_a, sin_a)
+            })
+            .collect::<Vec<_>>()
+    };
+    if segments == 0 || 12 % segments == 0 {
+        let table = TABLE_12.get_or_init(|| build(12));
+        (table.as_slice(), 12 / segments.max(1))
+    } else {
+        let table = TABLE_32.get_or_init(|| build(32));
+        (table.as_slice(), 32 / segments.max(1))
+    }
+}
+
+fn shaft_hull(model: BeamModel, projection: &Projection, quality: HullQuality) -> Option<Hull2D> {
+    let mut points = Vec::with_capacity(100);
+    let Some(apex) = projection.project_normalized(model.apex) else {
+        return Some(Hull2D::screen());
+    };
+    points.push(apex);
+    let end = model.end_distance().clamp(0.05, super::BEAM_REACH);
+    let (table, stride) = ring_samples(quality.shaft_segments);
+    for &fraction in quality.rings {
+        let axial = end * fraction;
+        let radius =
+            (axial * model.tan_half_angle).max(0.05) * (1.0 + model.radial_softness(axial)) + 0.02;
+        let centre = model.apex + model.direction * axial;
+        for index in 0..quality.shaft_segments {
+            let (cos_a, sin_a) = table[index * stride];
+            let point =
+                centre + model.tangent * (cos_a * radius) + model.bitangent * (sin_a * radius);
+            let Some(screen) = projection.project_normalized(point) else {
+                return Some(Hull2D::screen());
+            };
+            points.push(screen);
+        }
+    }
+    let hull = convex_hull(&mut points);
+    if hull.len() < 3 {
+        return Some(Hull2D::screen());
+    }
+    let normalized = hull;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in &normalized {
+        min_x = min_x.min(*x);
+        max_x = max_x.max(*x);
+        min_y = min_y.min(*y);
+        max_y = max_y.max(*y);
+    }
+    if max_x < -0.02 || min_x > 1.02 || max_y < -0.02 || min_y > 1.02 {
+        return None;
+    }
+    Some(Hull2D { points: normalized })
+}
+
+/// Screen hull of the floor pool, expanded to include the soft edge halo.
+fn floor_pool_hull(
+    model: BeamModel,
     projection: &Projection,
-    solid: &SolidScene,
+    quality: HullQuality,
+) -> Option<Hull2D> {
+    let (table, stride) = ring_samples(quality.floor_segments);
+    let (half_sin, half_cos) = model.half_angle.sin_cos();
+    let mut max_softness = 0.0_f64;
+    for index in 0..quality.floor_segments {
+        let (cos_a, sin_a) = table[index * stride];
+        let direction = (model.direction * half_cos
+            + (model.tangent * cos_a + model.bitangent * sin_a) * half_sin)
+            .normalized()?;
+        if direction.z >= -1e-6 {
+            return None;
+        }
+        let distance = model.apex.z / -direction.z;
+        if !distance.is_finite() || distance <= 0.0 {
+            return None;
+        }
+        let axial = distance * direction.dot(model.direction);
+        if axial > super::BEAM_REACH {
+            return None;
+        }
+        max_softness = max_softness.max(model.radial_softness(axial));
+    }
+    let radial_scale = 1.0 + max_softness + 0.03;
+    let tan_radius = model.tan_half_angle * radial_scale;
+    let mut points = Vec::with_capacity(quality.floor_segments);
+    for index in 0..quality.floor_segments {
+        let (cos_a, sin_a) = table[index * stride];
+        let offset = model.tangent * (cos_a * tan_radius) + model.bitangent * (sin_a * tan_radius);
+        let direction = (model.direction + offset).normalized()?;
+        if direction.z >= -1e-6 {
+            return None;
+        }
+        let distance = model.apex.z / -direction.z;
+        if !distance.is_finite() || distance <= 0.0 {
+            return None;
+        }
+        let point = model.apex + direction * distance;
+        if (point - model.apex).dot(model.direction) > super::BEAM_REACH {
+            return None;
+        }
+        let screen = projection.project_normalized(point)?;
+        points.push(screen);
+    }
+    let hull = convex_hull(&mut points);
+    if hull.len() < 3 {
+        return None;
+    }
+    Some(Hull2D { points: hull })
+}
+
+fn volume_size(width: usize, height: usize, beams: usize) -> (usize, usize) {
+    let scale = match beams {
+        0..=4 => 1.0,
+        5..=16 => 0.6,
+        17..=64 => 0.28,
+        65..=256 => 0.22,
+        257..=1024 => 0.13,
+        1025..=2048 => 0.09,
+        _ => 0.06,
+    };
+    (
+        ((width as f64 * scale).round() as usize).max(1),
+        ((height as f64 * scale).round() as usize).max(1),
+    )
+}
+
+/// Floor pools stay at full display resolution for normal rigs. Very large rigs
+/// scale the surface-light buffer down so the viewer stays responsive.
+fn surface_size(width: usize, height: usize, beams: usize) -> (usize, usize) {
+    let scale = match beams {
+        0..=256 => 1.0,
+        257..=1024 => 0.34,
+        1025..=2048 => 0.22,
+        _ => 0.12,
+    };
+    (
+        ((width as f64 * scale).round() as usize).max(1),
+        ((height as f64 * scale).round() as usize).max(1),
+    )
+}
+
+fn volume_samples(beams: usize) -> usize {
+    if beams <= 4 {
+        3
+    } else if beams <= 16 {
+        2
+    } else {
+        1
+    }
+}
+
+fn prepare_beam(
+    fixture: &RigFixture,
+    index: usize,
+    projection: &Projection,
+    quality: HullQuality,
+) -> Option<PreparedBeam> {
+    if fixture.error.is_some()
+        || fixture.dimmer <= 0.001
+        || fixture.position.z <= 0.0
+        || fixture
+            .color_linear
+            .iter()
+            .all(|channel| *channel <= 0.0001)
+    {
+        return None;
+    }
+    let optics = BeamOptics {
+        focus_near_m: fixture.optics.focus_near_m,
+        focus_far_m: fixture.optics.focus_far_m,
+        aperture_m: fixture.optics.aperture_m,
+    };
+    let model = beam_model(
+        Vec3::new(fixture.position.x, fixture.position.y, fixture.position.z),
+        fixture.pan_degrees,
+        fixture.tilt_degrees,
+        fixture.beam_degrees,
+        fixture.focus,
+        optics,
+    )?;
+    let hull = shaft_hull(model, projection, quality)?;
+    let bbox = hull.bbox();
+    Some(PreparedBeam {
+        fixture_index: index,
+        model,
+        colour_beam: Vec3::new(
+            fixture.color_linear[0],
+            fixture.color_linear[1],
+            fixture.color_linear[2],
+        ),
+        dimmer: fixture.dimmer.clamp(0.0, 1.0),
+        gobo: fixture.gobo.as_deref().and_then(gobo_mask),
+        shaft_hull: hull,
+        shaft_bbox: bbox,
+        surface_spans: None,
+        volume_spans: BeamSpans::empty(),
+    })
+}
+
+fn render_light(rig: &[RigFixture], projection: &Projection, solid: &SolidScene) -> LightImage {
+    let width = projection.width;
+    let height = projection.height;
+    let pixels = width * height;
+    let camera = projection.camera;
+    let quality = hull_quality(rig.len());
+    let threads = worker_count(height, pixels);
+    let mut beams: Vec<PreparedBeam> = if threads <= 1 || rig.len() < 8 {
+        rig.iter()
+            .enumerate()
+            .filter_map(|(index, fixture)| prepare_beam(fixture, index, projection, quality))
+            .collect()
+    } else {
+        let next = AtomicUsize::new(0);
+        let chunk_size = (rig.len() / (threads * 4)).clamp(1, 256);
+        let mut parts: Vec<Vec<PreparedBeam>> = Vec::with_capacity(threads);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let next = &next;
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::new();
+                    loop {
+                        let start = next.fetch_add(chunk_size, Ordering::Relaxed);
+                        if start >= rig.len() {
+                            break;
+                        }
+                        let end = (start + chunk_size).min(rig.len());
+                        for (offset, fixture) in rig[start..end].iter().enumerate() {
+                            if let Some(beam) =
+                                prepare_beam(fixture, start + offset, projection, quality)
+                            {
+                                local.push(beam);
+                            }
+                        }
+                    }
+                    local
+                }));
+            }
+            for handle in handles {
+                parts.push(handle.join().expect("beam preparation must not panic"));
+            }
+        });
+        let mut all: Vec<PreparedBeam> = parts.into_iter().flatten().collect();
+        all.sort_by_key(|beam| beam.fixture_index);
+        all
+    };
+
+    let (surface_width, surface_height) = surface_size(width, height, beams.len());
+    let (volume_width, volume_height) = volume_size(width, height, beams.len());
+    if !beams.is_empty() {
+        let beam_count = beams.len();
+        let span_bands = (beam_count / (threads * 8)).clamp(1, 32);
+        parallel_bands_mut(
+            &mut beams,
+            1,
+            beam_count,
+            threads,
+            span_bands,
+            |band, _, _| {
+                for beam in band {
+                    beam.surface_spans = if beam.model.floor_hit.is_some() {
+                        floor_pool_hull(beam.model, projection, quality)
+                            .as_ref()
+                            .and_then(|floor| hull_spans(floor, surface_width, surface_height))
+                            .or_else(|| hull_spans(&beam.shaft_hull, surface_width, surface_height))
+                    } else {
+                        None
+                    };
+                    beam.volume_spans = hull_spans(&beam.shaft_hull, volume_width, volume_height)
+                        .unwrap_or_else(BeamSpans::empty);
+                }
+            },
+        );
+    }
+
+    let band_rows = (height / (threads * 3)).clamp(12, 48);
+    let fine_rows = (surface_height / (threads * 4)).clamp(4, 12);
+    let scaled_surface = surface_width != width || surface_height != height;
+    let surface_light = if beams.is_empty() {
+        vec![[0.0_f64; 3]; pixels]
+    } else {
+        let scaled_projection = scaled_surface.then(|| {
+            Projection::scaled(
+                camera,
+                surface_width,
+                surface_height,
+                projection.tan_half,
+                projection.aspect,
+            )
+        });
+        let scaled_depth = scaled_surface
+            .then(|| downsample_depth(&solid.depth, width, height, surface_width, surface_height));
+        let scaled_owner = scaled_surface
+            .then(|| downsample_owner(&solid.owner, width, height, surface_width, surface_height));
+        let surface_projection = scaled_projection.as_ref().unwrap_or(projection);
+        let surface_depth = scaled_depth.as_deref().unwrap_or(&solid.depth);
+        let surface_owner = scaled_owner.as_deref().unwrap_or(&solid.owner);
+        let render_body = !scaled_surface && beams.len() <= BODY_SURFACE_VIEW_LIMIT;
+        let mut surface = vec![[0.0_f64; 3]; surface_width * surface_height];
+        parallel_bands_mut(
+            &mut surface,
+            surface_width,
+            surface_height,
+            threads,
+            fine_rows,
+            |band, y0, y1| {
+                render_surface_band_into(
+                    surface_projection,
+                    surface_depth,
+                    surface_owner,
+                    &beams,
+                    band,
+                    y0,
+                    y1,
+                );
+                if render_body {
+                    render_body_surface_into(projection, solid, &beams, band, y0, y1);
+                }
+            },
+        );
+        surface
+    };
+
+    let volume_light = if beams.is_empty() {
+        Vec::new()
+    } else {
+        let volume_projection = Projection::scaled(
+            camera,
+            volume_width,
+            volume_height,
+            projection.tan_half,
+            projection.aspect,
+        );
+        let volume_depth =
+            downsample_depth(&solid.depth, width, height, volume_width, volume_height);
+        let samples = volume_samples(beams.len());
+        let vthreads = if volume_width * volume_height < 512 {
+            1
+        } else {
+            threads.min(volume_height.max(1))
+        };
+        let vband_rows = (volume_height / (vthreads * 4)).clamp(4, 12);
+        let mut volume = vec![[0.0_f64; 3]; volume_width * volume_height];
+        parallel_bands_mut(
+            &mut volume,
+            volume_width,
+            volume_height,
+            vthreads,
+            vband_rows,
+            |band, y0, y1| {
+                render_volume_band_into(
+                    &volume_projection,
+                    &volume_depth,
+                    &beams,
+                    samples,
+                    band,
+                    y0,
+                    y1,
+                );
+            },
+        );
+        volume
+    };
+
+    let volume_spans: Vec<(usize, usize)> = if volume_light.is_empty() {
+        Vec::new()
+    } else {
+        (0..volume_height)
+            .map(|y| {
+                let row = &volume_light[y * volume_width..(y + 1) * volume_width];
+                let mut min_x = usize::MAX;
+                let mut max_x = 0usize;
+                for (x, pixel) in row.iter().enumerate() {
+                    if pixel[0] > 1e-9 || pixel[1] > 1e-9 || pixel[2] > 1e-9 {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+                (min_x, max_x)
+            })
+            .collect()
+    };
+    let mut image_pixels = vec![[0u8; 4]; pixels];
+    parallel_bands_mut(
+        &mut image_pixels,
+        width,
+        height,
+        threads,
+        band_rows,
+        |band, y0, y1| {
+            tone_map_band_into(
+                projection,
+                solid,
+                &surface_light,
+                surface_width,
+                surface_height,
+                &volume_light,
+                volume_width,
+                volume_height,
+                &volume_spans,
+                band,
+                y0,
+                y1,
+            );
+        },
+    );
+    LightImage {
+        width,
+        height,
+        pixels: image_pixels,
+    }
+}
+
+fn downsample_depth(
+    depth: &[f64],
+    width: usize,
+    height: usize,
+    target_width: usize,
+    target_height: usize,
+) -> Vec<f64> {
+    let mut out = vec![f64::INFINITY; target_width * target_height];
+    for y in 0..target_height {
+        let source_y = (((y as f64 + 0.5) / target_height as f64) * height as f64) as usize;
+        let source_y = source_y.min(height - 1);
+        for x in 0..target_width {
+            let source_x = (((x as f64 + 0.5) / target_width as f64) * width as f64) as usize;
+            let source_x = source_x.min(width - 1);
+            out[y * target_width + x] = depth[source_y * width + source_x];
+        }
+    }
+    out
+}
+
+fn downsample_owner(
+    owner: &[usize],
+    width: usize,
+    height: usize,
+    target_width: usize,
+    target_height: usize,
+) -> Vec<usize> {
+    let mut out = vec![usize::MAX; target_width * target_height];
+    for y in 0..target_height {
+        let source_y = (((y as f64 + 0.5) / target_height as f64) * height as f64) as usize;
+        let source_y = source_y.min(height - 1);
+        for x in 0..target_width {
+            let source_x = (((x as f64 + 0.5) / target_width as f64) * width as f64) as usize;
+            let source_x = source_x.min(width - 1);
+            out[y * target_width + x] = owner[source_y * width + source_x];
+        }
+    }
+    out
+}
+
+fn render_surface_band_into(
+    projection: &Projection,
+    depth: &[f64],
+    owner: &[usize],
     beams: &[PreparedBeam],
-    volume_samples: usize,
+    light: &mut [[f64; 3]],
     band_y0: usize,
     band_y1: usize,
-) -> Vec<[u8; 4]> {
+) {
     let width = projection.width;
-    let height = band_y1 - band_y0;
     let camera_origin = projection.origin;
-    let colour = solid.colour.as_slice();
-    let depth = solid.depth.as_slice();
-    let normals = solid.normals.as_slice();
-    let owner = solid.owner.as_slice();
-    let ray = |px: usize, py: usize| projection.ray(px, py);
-    let mut light = vec![[0.0_f64; 3]; width * height];
+    let x_step = projection.x_step;
 
     for beam in beams {
-        let PreparedBeam {
-            fixture_index,
-            model,
-            colour_beam,
-            dimmer,
-            gobo,
-            bounds: (x0, x1, by0, by1),
-        } = beam;
-        let (x0, x1, by0, by1) = (*x0, *x1, *by0, *by1);
-        let y0 = by0.max(band_y0);
-        let y1 = by1.min(band_y1.saturating_sub(1));
-        if y0 > y1 {
+        let Some(spans) = &beam.surface_spans else {
+            continue;
+        };
+        let row_start = spans.y0.max(band_y0);
+        let row_end = (spans.y0 + spans.spans.len()).min(band_y1);
+        if row_start >= row_end {
             continue;
         }
-        let small_beam = x1.saturating_sub(x0) < COARSE_BLOCK
-            || by1.saturating_sub(by0) < COARSE_BLOCK
-            || model.half_angle < 6.0_f64.to_radians();
-        // Coarse blocks skip the empty corners of the projected beam bounds.
-        // Tiny beams stay on the per-pixel path so no beam can vanish.
-        for block_y in (y0..=y1).step_by(COARSE_BLOCK) {
-            let block_y1 = (block_y + COARSE_BLOCK - 1).min(y1);
-            for block_x in (x0..=x1).step_by(COARSE_BLOCK) {
-                let block_x1 = (block_x + COARSE_BLOCK - 1).min(x1);
-                if !small_beam
-                    && block_misses_cone(projection, *model, block_x, block_x1, block_y, block_y1)
-                {
-                    continue;
-                }
-                for py in block_y..=block_y1 {
-                    for px in block_x..=block_x1 {
-                        let index = py * width + px;
-                        let local_index = (py - band_y0) * width + px;
-                        let direction = ray(px, py);
-
-                        // Surface image: exact cone/floor (or body) intersection.
-                        if depth[index].is_finite() && owner[index] != *fixture_index {
-                            let point = camera_origin + direction * depth[index];
-                            if let Some((axial, radius, _)) = model.cone_coordinates(point) {
-                                let radius_m = (axial * model.tan_half_angle).max(0.05);
-                                let defocus = model.defocus_metres(axial);
-                                let softness = (SHARP_EDGE_SOFTNESS + defocus / radius_m)
-                                    .clamp(SHARP_EDGE_SOFTNESS, 0.9);
-                                let edge = edge_profile(radius, softness);
+        let model = beam.model;
+        let colour = beam.colour_beam;
+        let dimmer = beam.dimmer;
+        let gobo = beam.gobo;
+        for py in row_start..row_end {
+            let Some((sx0, sx1)) = spans.span(py) else {
+                continue;
+            };
+            let mut ray = projection.row_ray(sx0, py);
+            for px in sx0..=sx1 {
+                let index = py * width + px;
+                if depth[index].is_finite() && owner[index] == usize::MAX {
+                    let local_index = (py - band_y0) * width + px;
+                    let point = camera_origin + ray * depth[index];
+                    let rel = point - model.apex;
+                    let axial = rel.dot(model.direction);
+                    if axial > 0.0 && axial <= super::BEAM_REACH {
+                        let axial_radius = axial * model.tan_half_angle;
+                        if axial_radius > 1e-9 {
+                            let radial =
+                                (rel.dot(rel) - axial * axial).max(0.0).sqrt() / axial_radius;
+                            let softness = model.radial_softness(axial);
+                            if radial < 1.0 + softness {
+                                let edge = edge_profile(radial, softness);
                                 if edge > 0.0 {
-                                    let offset = point - model.apex;
-                                    let perpendicular = offset - model.direction * axial;
-                                    let transmission = gobo_transmission(
-                                        gobo.as_deref(),
-                                        model,
-                                        perpendicular,
-                                        radius_m,
-                                        defocus / radius_m,
-                                    );
-                                    let facing = surface_facing(normals[index], model.direction);
-                                    let attenuation = 1.0 / (1.0 + 0.015 * axial * axial);
-                                    let gain = if owner[index] == usize::MAX {
-                                        SURFACE_GAIN
+                                    let transmission = if gobo.is_some() {
+                                        let perpendicular = rel - model.direction * axial;
+                                        gobo_transmission(
+                                            gobo,
+                                            model,
+                                            perpendicular,
+                                            axial_radius.max(0.05),
+                                            model.gobo_softness(axial),
+                                        )
                                     } else {
-                                        BODY_SURFACE_GAIN * facing
-                                    } * edge
+                                        1.0
+                                    };
+                                    let attenuation = 1.0 / (1.0 + 0.015 * axial * axial);
+                                    let gain = SURFACE_GAIN
+                                        * edge
                                         * transmission
                                         * attenuation
-                                        * *dimmer
+                                        * dimmer
                                         * gain_for_distance(axial);
-                                    light[local_index][0] += colour_beam.x * gain;
-                                    light[local_index][1] += colour_beam.y * gain;
-                                    light[local_index][2] += colour_beam.z * gain;
+                                    light[local_index][0] += colour.x * gain;
+                                    light[local_index][1] += colour.y * gain;
+                                    light[local_index][2] += colour.z * gain;
                                 }
                             }
                         }
+                    }
+                }
+                ray = ray + x_step;
+            }
+        }
+    }
+}
 
-                        // Volumetric shaft along the camera ray. Coefficients
-                        // stay constant along the ray; each sample is a cheap
-                        // interpolation of axial distance and radial offset.
-                        let Some((t0, t1)) = ray_cone_interval(camera_origin, direction, model)
-                        else {
-                            continue;
-                        };
-                        let t_start = t0.max(NEAR_PLANE);
-                        let mut t_end = t1;
-                        if depth[index].is_finite() {
-                            t_end = t_end.min(depth[index] - 0.002);
-                        }
-                        if t_end <= t_start {
-                            continue;
-                        }
-                        let w = camera_origin - model.apex;
-                        let ray_ax = direction.dot(model.direction);
-                        let w_ax = w.dot(model.direction);
-                        let ray_perp = direction - model.direction * ray_ax;
-                        let w_perp = w - model.direction * w_ax;
-                        let step = (t_end - t_start) / volume_samples as f64;
+fn render_body_surface_into(
+    projection: &Projection,
+    solid: &SolidScene,
+    beams: &[PreparedBeam],
+    light: &mut [[f64; 3]],
+    band_y0: usize,
+    band_y1: usize,
+) {
+    if solid.body_pixels.is_empty() {
+        return;
+    }
+    let width = projection.width;
+    let height = projection.height;
+    let start = solid.body_pixels.partition_point(|&(_, py)| py < band_y0);
+    let end = solid.body_pixels.partition_point(|&(_, py)| py < band_y1);
+    let body_pixels = &solid.body_pixels[start..end];
+    if body_pixels.is_empty() {
+        return;
+    }
+    let origin = projection.origin;
+    for beam in beams {
+        let (min_x, min_y, max_x, max_y) = beam.shaft_bbox;
+        let model = beam.model;
+        let colour = beam.colour_beam;
+        let dimmer = beam.dimmer;
+        let gobo = beam.gobo;
+        for &(px, py) in body_pixels {
+            let nx = (px as f64 + 0.5) / width as f64;
+            let ny = (py as f64 + 0.5) / height as f64;
+            if nx < min_x - 0.01 || nx > max_x + 0.01 || ny < min_y - 0.01 || ny > max_y + 0.01 {
+                continue;
+            }
+            let index = py * width + px;
+            if solid.owner[index] == beam.fixture_index {
+                continue;
+            }
+            let depth = solid.depth[index];
+            if !depth.is_finite() {
+                continue;
+            }
+            let ray = projection.row_ray(px, py);
+            let point = origin + ray * depth;
+            let rel = point - model.apex;
+            let axial = rel.dot(model.direction);
+            if axial <= 0.0 || axial > super::BEAM_REACH {
+                continue;
+            }
+            let axial_radius = axial * model.tan_half_angle;
+            if axial_radius <= 1e-9 {
+                continue;
+            }
+            let radial = (rel.dot(rel) - axial * axial).max(0.0).sqrt() / axial_radius;
+            let edge = edge_profile(radial, model.radial_softness(axial));
+            if edge <= 0.0 {
+                continue;
+            }
+            let transmission = if gobo.is_some() {
+                let perpendicular = rel - model.direction * axial;
+                gobo_transmission(
+                    gobo,
+                    model,
+                    perpendicular,
+                    axial_radius.max(0.05),
+                    model.gobo_softness(axial),
+                )
+            } else {
+                1.0
+            };
+            let facing = surface_facing(solid.normals[index], model.direction);
+            let attenuation = 1.0 / (1.0 + 0.015 * axial * axial);
+            let gain = BODY_SURFACE_GAIN
+                * facing
+                * edge
+                * transmission
+                * attenuation
+                * dimmer
+                * gain_for_distance(axial);
+            let local_index = (py - band_y0) * width + px;
+            light[local_index][0] += colour.x * gain;
+            light[local_index][1] += colour.y * gain;
+            light[local_index][2] += colour.z * gain;
+        }
+    }
+}
+
+fn render_volume_band_into(
+    projection: &Projection,
+    depth: &[f64],
+    beams: &[PreparedBeam],
+    samples: usize,
+    light: &mut [[f64; 3]],
+    band_y0: usize,
+    band_y1: usize,
+) {
+    let width = projection.width;
+    let camera_origin = projection.origin;
+    let x_step = projection.x_step;
+
+    for beam in beams {
+        let spans = &beam.volume_spans;
+        let row_start = spans.y0.max(band_y0);
+        let row_end = (spans.y0 + spans.spans.len()).min(band_y1);
+        if row_start >= row_end {
+            continue;
+        }
+        let model = beam.model;
+        let colour = beam.colour_beam;
+        let dimmer = beam.dimmer;
+        let gobo = beam.gobo;
+        let w = camera_origin - model.apex;
+        let w_ax = w.dot(model.direction);
+        let w_perp = w - model.direction * w_ax;
+        let k2 = model.tan_half_angle * model.tan_half_angle;
+        let qc = w_perp.dot(w_perp) - k2 * w_ax * w_ax;
+        for py in row_start..row_end {
+            let Some((sx0, sx1)) = spans.span(py) else {
+                continue;
+            };
+            let mut ray = projection.row_ray(sx0, py);
+            for px in sx0..=sx1 {
+                let index = py * width + px;
+                let r_ax = ray.dot(model.direction);
+                let r_perp = ray - model.direction * r_ax;
+                let qa = r_perp.dot(r_perp) - k2 * r_ax * r_ax;
+                let qb = 2.0 * (w_perp.dot(r_perp) - k2 * w_ax * r_ax);
+                if let Some((t0, t1)) = cone_ray_interval(qa, qb, qc, w_ax, r_ax) {
+                    let t_start = t0.max(NEAR_PLANE);
+                    let mut t_end = t1;
+                    if depth[index].is_finite() {
+                        t_end = t_end.min(depth[index] - 0.002);
+                    }
+                    if t_end > t_start {
+                        let step = (t_end - t_start) / samples as f64;
                         let mut sum = [0.0_f64; 3];
-                        for sample in 0..volume_samples {
+                        for sample in 0..samples {
                             let t = t_start + (sample as f64 + 0.5) * step;
-                            let axial = w_ax + t * ray_ax;
+                            let axial = w_ax + t * r_ax;
                             if axial <= 0.0 || axial > super::BEAM_REACH {
                                 continue;
                             }
-                            let perpendicular = w_perp + ray_perp * t;
+                            let perpendicular = w_perp + r_perp * t;
                             let radius_m = (axial * model.tan_half_angle).max(0.05);
-                            let radius = (perpendicular.dot(perpendicular)).sqrt() / radius_m;
-                            let defocus = model.defocus_metres(axial);
-                            let softness = (SHARP_EDGE_SOFTNESS + defocus / radius_m)
-                                .clamp(SHARP_EDGE_SOFTNESS, 0.9);
-                            let edge = edge_profile(radius, softness);
+                            let radial = perpendicular.length() / radius_m;
+                            let edge = edge_profile(radial, model.radial_softness(axial));
                             if edge <= 0.0 {
                                 continue;
                             }
                             let transmission = gobo_transmission(
-                                gobo.as_deref(),
+                                gobo,
                                 model,
                                 perpendicular,
                                 radius_m,
-                                defocus / radius_m,
+                                model.gobo_softness(axial),
                             );
                             let falloff = 1.0 / (1.0 + 0.02 * axial * axial);
-                            let profile = edge * (1.0 - 0.35 * radius.min(1.0).powi(2));
+                            let profile = edge * (1.0 - 0.35 * radial.min(1.0).powi(2));
                             let weight =
-                                profile * transmission * falloff * step * VOLUME_DENSITY * *dimmer;
-                            sum[0] += colour_beam.x * weight;
-                            sum[1] += colour_beam.y * weight;
-                            sum[2] += colour_beam.z * weight;
+                                profile * transmission * falloff * step * VOLUME_DENSITY * dimmer;
+                            sum[0] += colour.x * weight;
+                            sum[1] += colour.y * weight;
+                            sum[2] += colour.z * weight;
                         }
+                        let local_index = (py - band_y0) * width + px;
                         light[local_index][0] += sum[0];
                         light[local_index][1] += sum[1];
                         light[local_index][2] += sum[2];
                     }
                 }
+                ray = ray + x_step;
             }
         }
     }
-
-    let mut pixels = Vec::with_capacity(width * height);
-    for local_y in 0..height {
-        let global_y = band_y0 + local_y;
-        for px in 0..width {
-            let local_index = local_y * width + px;
-            let base = colour[global_y * width + px];
-            let emitted = light[local_index];
-            let tone = [
-                tone_map(base[0] + emitted[0]),
-                tone_map(base[1] + emitted[1]),
-                tone_map(base[2] + emitted[2]),
-            ];
-            let bytes = openlight_app::Rgb::from_linear(tone).bytes();
-            pixels.push([bytes[0], bytes[1], bytes[2], 255]);
-        }
-    }
-    pixels
 }
 
-fn gain_for_distance(distance: f64) -> f64 {
-    1.0 / (1.0 + 0.08 * distance)
-}
-
-fn surface_facing(normal: Vec3, beam_direction: Vec3) -> f64 {
-    (-normal.dot(beam_direction)).max(0.08)
-}
-
-fn tone_map(value: f64) -> f64 {
-    if !value.is_finite() || value <= 0.0 {
-        return 0.0;
-    }
-    1.0 - (-(value * EXPOSURE)).exp()
-}
-
-fn srgb(r: u8, g: u8, b: u8) -> [f64; 3] {
-    openlight_app::Rgb::from_bytes([r, g, b]).to_linear()
-}
-
-fn edge_profile(radius: f64, softness: f64) -> f64 {
-    let outer = 1.0 + softness;
-    let inner = (1.0 - softness).max(0.0);
-    if radius >= outer {
-        0.0
-    } else if radius <= inner {
-        1.0
-    } else {
-        let t = ((outer - radius) / (outer - inner)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
-}
-
-fn gobo_transmission(
-    gobo: Option<&str>,
-    model: &BeamModel,
-    perpendicular: Vec3,
-    radius_m: f64,
-    blur: f64,
-) -> f64 {
-    let Some(id) = gobo else {
-        return 1.0;
-    };
-    let Some(mask) = gobo_mask(id) else {
-        return 1.0;
-    };
-    let radius = radius_m.max(0.02);
-    let u = perpendicular.dot(model.tangent) / radius;
-    let v = perpendicular.dot(model.bitangent) / radius;
-    mask.sample_blurred(u, v, blur)
-}
-
-fn block_misses_cone(
-    projection: &Projection,
-    model: BeamModel,
-    x0: usize,
-    x1: usize,
-    y0: usize,
-    y1: usize,
-) -> bool {
-    // Probe one pixel outside the block so a cone sliver on the edge is not
-    // missed by the nine-ray test.
-    let x0 = x0.saturating_sub(1);
-    let x1 = (x1 + 1).min(projection.width - 1);
-    let y0 = y0.saturating_sub(1);
-    let y1 = (y1 + 1).min(projection.height - 1);
-    let xs = [x0, (x0 + x1) / 2, x1];
-    let ys = [y0, (y0 + y1) / 2, y1];
-    for &px in &xs {
-        for &py in &ys {
-            let direction = projection.ray(px, py);
-            if let Some((t0, t1)) = ray_cone_interval(projection.origin, direction, &model) {
-                if t1 > NEAR_PLANE.max(t0) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-fn beam_bounds(
-    model: BeamModel,
-    camera: Camera,
+fn sample_bilinear_light(
+    volume: &[[f64; 3]],
     width: usize,
     height: usize,
-) -> Option<(usize, usize, usize, usize)> {
-    let viewport = Viewport::new(0.0, 0.0, width as f32, height as f32);
-    let end = model.end_distance().min(super::BEAM_REACH);
-    let mut points = vec![model.apex];
-    for distance in [end * 0.5, end] {
-        let centre = model.apex + model.direction * distance;
-        let radius = (distance * model.tan_half_angle).max(0.05) * (1.0 + SHARP_EDGE_SOFTNESS)
-            + model.defocus_metres(distance)
-            + 0.05;
-        for index in 0..16 {
-            let angle = std::f64::consts::TAU * index as f64 / 16.0;
-            let point = centre
-                + model.tangent * (angle.cos() * radius)
-                + model.bitangent * (angle.sin() * radius);
-            points.push(point);
-        }
+    fx: f64,
+    fy: f64,
+) -> [f64; 3] {
+    if width == 0 || height == 0 || volume.is_empty() {
+        return [0.0; 3];
     }
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for point in points {
-        match camera.project(point, viewport) {
-            Some(screen) => {
-                min_x = min_x.min(screen.x);
-                max_x = max_x.max(screen.x);
-                min_y = min_y.min(screen.y);
-                max_y = max_y.max(screen.y);
-            }
-            None => return Some((0, width - 1, 0, height - 1)),
-        }
+    let fx = fx.clamp(0.0, (width.saturating_sub(1)) as f64);
+    let fy = fy.clamp(0.0, (height.saturating_sub(1)) as f64);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = fx - x0 as f64;
+    let ty = fy - y0 as f64;
+    let top = volume[y0 * width + x0];
+    let top_right = volume[y0 * width + x1];
+    let bottom = volume[y1 * width + x0];
+    let bottom_right = volume[y1 * width + x1];
+    let mut out = [0.0; 3];
+    for channel in 0..3 {
+        let top_mix = top[channel] * (1.0 - tx) + top_right[channel] * tx;
+        let bottom_mix = bottom[channel] * (1.0 - tx) + bottom_right[channel] * tx;
+        out[channel] = top_mix * (1.0 - ty) + bottom_mix * ty;
     }
-    if max_x < 0.0 || max_y < 0.0 || min_x > width as f32 || min_y > height as f32 {
-        return None;
-    }
-    let x0 = ((min_x.floor() as i64) - 2).clamp(0, width as i64 - 1) as usize;
-    let x1 = ((max_x.ceil() as i64) + 2).clamp(0, width as i64 - 1) as usize;
-    let y0 = ((min_y.floor() as i64) - 2).clamp(0, height as i64 - 1) as usize;
-    let y1 = ((max_y.ceil() as i64) + 2).clamp(0, height as i64 - 1) as usize;
-    (x0 <= x1 && y0 <= y1).then_some((x0, x1, y0, y1))
+    out
 }
 
-fn ray_cone_interval(origin: Vec3, ray: Vec3, model: &BeamModel) -> Option<(f64, f64)> {
-    let w = origin - model.apex;
-    let r_ax = ray.dot(model.direction);
-    let w_ax = w.dot(model.direction);
-    let r_perp = ray - model.direction * r_ax;
-    let w_perp = w - model.direction * w_ax;
-    let k2 = model.tan_half_angle * model.tan_half_angle;
-    let qa = r_perp.dot(r_perp) - k2 * r_ax * r_ax;
-    let qb = 2.0 * (w_perp.dot(r_perp) - k2 * w_ax * r_ax);
-    let qc = w_perp.dot(w_perp) - k2 * w_ax * w_ax;
+#[allow(clippy::too_many_arguments)]
+fn tone_map_band_into(
+    projection: &Projection,
+    solid: &SolidScene,
+    surface_light: &[[f64; 3]],
+    surface_width: usize,
+    surface_height: usize,
+    volume_light: &[[f64; 3]],
+    volume_width: usize,
+    volume_height: usize,
+    volume_spans: &[(usize, usize)],
+    pixels: &mut [[u8; 4]],
+    band_y0: usize,
+    band_y1: usize,
+) {
+    let width = projection.width;
+    let height = projection.height;
+    let has_volume = !volume_light.is_empty();
+    let scaled_surface = surface_width != width || surface_height != height;
+    let lut = srgb_lut();
+    let lut_scale = (SRGB_LUT_SIZE - 1) as f64;
+    let inv_width = 1.0 / width as f64;
+    let inv_height = 1.0 / height as f64;
+    let vx_scale = volume_width as f64 * inv_width;
+    let vy_scale = volume_height as f64 * inv_height;
+    let sx_scale = surface_width as f64 * inv_width;
+    let sy_scale = surface_height as f64 * inv_height;
+    let to_byte = |value: f64| -> u8 {
+        let index = (fast_tone(value) * lut_scale + 0.5) as usize;
+        lut[index & (SRGB_LUT_SIZE - 1)]
+    };
+    for py in band_y0..band_y1 {
+        let sfy = ((py as f64 + 0.5) * sy_scale) - 0.5;
+        let row = (py - band_y0) * width;
+        let (vrow0, vrow1, vty, vx_min, vx_max) = if has_volume {
+            let f = ((py as f64 + 0.5) * vy_scale - 0.5).clamp(0.0, (volume_height - 1) as f64);
+            let y0 = f.floor() as usize;
+            let y1 = (y0 + 1).min(volume_height - 1);
+            let a = volume_spans.get(y0).copied().unwrap_or((usize::MAX, 0));
+            let b = volume_spans.get(y1).copied().unwrap_or((usize::MAX, 0));
+            (
+                y0 * volume_width,
+                y1 * volume_width,
+                f - y0 as f64,
+                a.0.min(b.0),
+                a.1.max(b.1),
+            )
+        } else {
+            (0, 0, 0.0, usize::MAX, 0)
+        };
+        let has_row_volume = vx_min != usize::MAX;
+        if !has_row_volume && !scaled_surface {
+            let start = py * width;
+            if solid.depth[start..start + width]
+                .iter()
+                .all(|depth| !depth.is_finite())
+            {
+                pixels[row..row + width].fill(background_pixel());
+                continue;
+            }
+        }
+        for px in 0..width {
+            let index = py * width + px;
+            let base = solid.colour[index];
+            let surface = if scaled_surface {
+                let sfx = ((px as f64 + 0.5) * sx_scale) - 0.5;
+                sample_bilinear_light(surface_light, surface_width, surface_height, sfx, sfy)
+            } else {
+                surface_light[index]
+            };
+            let volume = if has_row_volume {
+                let fx = (px as f64 + 0.5) * vx_scale - 0.5;
+                if fx < vx_min as f64 - 1.0 || fx > vx_max as f64 + 1.0 {
+                    [0.0; 3]
+                } else {
+                    let fx = fx.clamp(0.0, (volume_width - 1) as f64);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(volume_width - 1);
+                    let tx = fx - x0 as f64;
+                    let top = volume_light[vrow0 + x0];
+                    let top_right = volume_light[vrow0 + x1];
+                    let bottom = volume_light[vrow1 + x0];
+                    let bottom_right = volume_light[vrow1 + x1];
+                    let mut out = [0.0; 3];
+                    for channel in 0..3 {
+                        let top_mix = top[channel] * (1.0 - tx) + top_right[channel] * tx;
+                        let bottom_mix = bottom[channel] * (1.0 - tx) + bottom_right[channel] * tx;
+                        out[channel] = top_mix * (1.0 - vty) + bottom_mix * vty;
+                    }
+                    out
+                }
+            } else {
+                [0.0; 3]
+            };
+            pixels[row + px] = [
+                to_byte(base[0] + surface[0] + volume[0]),
+                to_byte(base[1] + surface[1] + volume[1]),
+                to_byte(base[2] + surface[2] + volume[2]),
+                255,
+            ];
+        }
+    }
+}
+
+fn cone_ray_interval(qa: f64, qb: f64, qc: f64, w_ax: f64, r_ax: f64) -> Option<(f64, f64)> {
     let (mut t0, mut t1) = if qa.abs() < 1e-10 {
         if qb.abs() < 1e-10 {
             if qc <= 0.0 {
@@ -770,14 +1667,10 @@ fn ray_cone_interval(origin: Vec3, ray: Vec3, model: &BeamModel) -> Option<(f64,
         let (a, b) = ((-qb - root) / (2.0 * qa), (-qb + root) / (2.0 * qa));
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
         if qa > 0.0 {
-            // Opens upward: inside the cone lies between the roots.
             (a, b)
         } else if qc <= 0.0 {
-            // Opens downward and starts inside: inside runs from now to the
-            // far root, not to the near one.
             (0.0, b)
         } else {
-            // Opens downward and starts outside: inside starts at the far root.
             (b, f64::INFINITY)
         }
     };
@@ -801,6 +1694,105 @@ fn ray_cone_interval(origin: Vec3, ray: Vec3, model: &BeamModel) -> Option<(f64,
         return None;
     }
     Some((t0, t1))
+}
+
+fn gain_for_distance(distance: f64) -> f64 {
+    1.0 / (1.0 + 0.08 * distance)
+}
+
+fn surface_facing(normal: Vec3, beam_direction: Vec3) -> f64 {
+    (-normal.dot(beam_direction)).max(0.08)
+}
+
+/// Fast highlight roll-off: a degree-7 Taylor expansion of exp(y) gives
+/// `1 - 1/P(y)`, which closely matches `1 - exp(-y)` without a slow libm call.
+fn fast_tone(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0.0;
+    }
+    let y = (value * EXPOSURE).min(80.0);
+    let p = 1.0
+        + y * (1.0
+            + y * (0.5
+                + y * (1.0 / 6.0
+                    + y * (1.0 / 24.0
+                        + y * (1.0 / 120.0 + y * (1.0 / 720.0 + y * (1.0 / 5040.0)))))));
+    1.0 - 1.0 / p
+}
+
+/// Keep the reference exponential tone curve for tests and helpers.
+#[cfg(test)]
+fn tone_map(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (-(value * EXPOSURE)).exp()
+}
+
+/// sRGB lookup for toned linear values. Building it once moves the slow
+/// `powf` out of the per-pixel path.
+fn srgb_lut() -> &'static [u8; SRGB_LUT_SIZE] {
+    static LUT: OnceLock<[u8; SRGB_LUT_SIZE]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let tone = index as f64 / (SRGB_LUT_SIZE - 1) as f64;
+            openlight_app::Rgb::from_linear([tone, tone, tone]).bytes()[0]
+        })
+    })
+}
+
+/// Finished background pixel, used to fill empty sky rows without tone-map
+/// work for every pixel.
+fn background_pixel() -> [u8; 4] {
+    static PIXEL: OnceLock<[u8; 4]> = OnceLock::new();
+    *PIXEL.get_or_init(|| {
+        let background = Palette::new().background;
+        let lut = srgb_lut();
+        let scale = (SRGB_LUT_SIZE - 1) as f64;
+        let byte = |value: f64| -> u8 {
+            let index = (fast_tone(value) * scale + 0.5) as usize;
+            lut[index & (SRGB_LUT_SIZE - 1)]
+        };
+        [
+            byte(background[0]),
+            byte(background[1]),
+            byte(background[2]),
+            255,
+        ]
+    })
+}
+
+fn srgb(r: u8, g: u8, b: u8) -> [f64; 3] {
+    openlight_app::Rgb::from_bytes([r, g, b]).to_linear()
+}
+
+fn edge_profile(radius: f64, softness: f64) -> f64 {
+    let outer = 1.0 + softness;
+    let inner = (1.0 - softness).max(0.0);
+    if radius >= outer {
+        0.0
+    } else if radius <= inner {
+        1.0
+    } else {
+        let t = ((outer - radius) / (outer - inner)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+fn gobo_transmission(
+    mask: Option<&GoboMask>,
+    model: BeamModel,
+    perpendicular: Vec3,
+    radius_m: f64,
+    blur: f64,
+) -> f64 {
+    let Some(mask) = mask else {
+        return 1.0;
+    };
+    let radius = radius_m.max(0.02);
+    let u = perpendicular.dot(model.tangent) / radius;
+    let v = perpendicular.dot(model.bitangent) / radius;
+    mask.sample_blurred(u, v, blur)
 }
 
 fn box_corners(centre: Vec3) -> [Vec3; 8] {
@@ -891,44 +1883,38 @@ fn intersect_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<
     Some((tmin, normal))
 }
 
-fn sample_grid(alpha: &[f32], size: usize, u: f64, v: f64) -> f64 {
+fn sample_grid(alpha: &[u8], size: usize, u: f64, v: f64) -> f64 {
     if !u.is_finite() || !v.is_finite() || u < -1.0 || u > 1.0 || v < -1.0 || v > 1.0 {
         return 0.0;
     }
-    let fx = (u * 0.5 + 0.5) * (size - 1) as f64;
-    let fy = (v * 0.5 + 0.5) * (size - 1) as f64;
+    let fx = ((u as f32) * 0.5 + 0.5) * (size - 1) as f32;
+    let fy = ((v as f32) * 0.5 + 0.5) * (size - 1) as f32;
     let x0 = fx.floor() as usize;
     let y0 = fy.floor() as usize;
     let x1 = (x0 + 1).min(size - 1);
     let y1 = (y0 + 1).min(size - 1);
-    let tx = (fx - x0 as f64) as f32;
-    let ty = (fy - y0 as f64) as f32;
-    let top = alpha[y0 * size + x0] * (1.0 - tx) + alpha[y0 * size + x1] * tx;
-    let bottom = alpha[y1 * size + x0] * (1.0 - tx) + alpha[y1 * size + x1] * tx;
-    f64::from(top * (1.0 - ty) + bottom * ty)
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let top = f32::from(alpha[y0 * size + x0]) * (1.0 - tx) + f32::from(alpha[y0 * size + x1]) * tx;
+    let bottom =
+        f32::from(alpha[y1 * size + x0]) * (1.0 - tx) + f32::from(alpha[y1 * size + x1]) * tx;
+    f64::from(top * (1.0 - ty) + bottom * ty) / 255.0
 }
 
-/// Nine pre-blurred levels per gobo, from sharp to the maximum blur radius.
-/// Adjacent levels blend continuously, so a small focus change always changes
-/// the image. Cached masks are sampled once per pixel instead of running the
-/// disk kernel for every volumetric step.
+/// 33 pre-blurred levels per gobo, from a crisp 256-pixel mask to a soft
+/// blur. Coarser blurred levels stay small and cache-friendly; a finer blur
+/// ladder avoids visible steps and keeps a small focus change visible.
 struct GoboMask {
-    levels: Vec<(usize, Vec<f32>)>,
+    levels: Vec<(usize, Vec<u8>)>,
 }
 
 impl GoboMask {
     fn sample_blurred(&self, u: f64, v: f64, blur: f64) -> f64 {
         let last = self.levels.len().saturating_sub(1);
         let position = (blur.clamp(0.0, 0.5) / 0.5) * last as f64;
-        let lower = position.floor() as usize;
-        let fraction = position - lower as f64;
-        let (size, alpha) = &self.levels[lower.min(last)];
-        let first = sample_grid(alpha, *size, u, v);
-        if fraction <= 0.002 || lower >= last {
-            return first;
-        }
-        let (next_size, next_alpha) = &self.levels[(lower + 1).min(last)];
-        first * (1.0 - fraction) + sample_grid(next_alpha, *next_size, u, v) * fraction
+        let level = ((position + 0.5).floor() as usize).min(last);
+        let (size, alpha) = &self.levels[level];
+        sample_grid(alpha, *size, u, v)
     }
 }
 
@@ -944,99 +1930,80 @@ fn gobo_mask(id: &str) -> Option<&'static GoboMask> {
     masks.get(id)
 }
 
-fn build_gobo(id: &str) -> GoboMask {
-    let size = 64;
-    let mut alpha = Vec::with_capacity(size * size);
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f64 + 0.5) / size as f64 * 2.0 - 1.0;
-            let v = (y as f64 + 0.5) / size as f64 * 2.0 - 1.0;
-            let radius = (u * u + v * v).sqrt();
-            let value = if radius >= 1.0 {
-                0.0
-            } else {
-                match id {
-                    "breakup" => {
-                        let holes = [
-                            (0.20, 0.10, 0.22),
-                            (-0.35, -0.25, 0.25),
-                            (0.15, -0.55, 0.18),
-                            (-0.45, 0.40, 0.20),
-                            (0.55, 0.40, 0.17),
-                            (-0.10, 0.60, 0.15),
-                        ];
-                        if holes
-                            .iter()
-                            .any(|(cx, cy, r)| ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() < *r)
-                        {
-                            0.0
-                        } else {
-                            1.0
-                        }
-                    }
-                    "dots" => {
-                        let centre_dot = radius < 0.20;
-                        let mut ring_dot = false;
-                        for index in 0..6 {
-                            let angle = std::f64::consts::TAU * index as f64 / 6.0;
-                            let cx = angle.cos() * 0.58;
-                            let cy = angle.sin() * 0.58;
-                            if ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() < 0.16 {
-                                ring_dot = true;
-                            }
-                        }
-                        if centre_dot || ring_dot {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    "star" => {
-                        let angle = v.atan2(u);
-                        let sector = ((angle - std::f64::consts::FRAC_PI_2) * 5.0
-                            / std::f64::consts::TAU)
-                            .rem_euclid(1.0);
-                        let edge = 0.36 + 0.46 * (1.0 - (2.0 * sector - 1.0).abs());
-                        if radius <= edge {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    "ring" => {
-                        if radius > 0.52 && radius < 0.88 {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    "slit" => {
-                        if u.abs() < 0.18 || (u.abs() > 0.40 && u.abs() < 0.48) {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    _ => 1.0,
+fn gobo_alpha(id: &str, u: f64, v: f64) -> f64 {
+    let radius = (u * u + v * v).sqrt();
+    if radius >= 1.0 {
+        return 0.0;
+    }
+    let lit = match id {
+        "breakup" => {
+            let holes = [
+                (0.20, 0.10, 0.22),
+                (-0.35, -0.25, 0.25),
+                (0.15, -0.55, 0.18),
+                (-0.45, 0.40, 0.20),
+                (0.55, 0.40, 0.17),
+                (-0.10, 0.60, 0.15),
+            ];
+            !holes
+                .iter()
+                .any(|(cx, cy, r)| ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() < *r)
+        }
+        "dots" => {
+            let centre_dot = radius < 0.20;
+            let mut ring_dot = false;
+            for index in 0..6 {
+                let angle = std::f64::consts::TAU * index as f64 / 6.0;
+                let cx = angle.cos() * 0.58;
+                let cy = angle.sin() * 0.58;
+                if ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() < 0.16 {
+                    ring_dot = true;
                 }
-            };
-            alpha.push(value as f32);
+            }
+            centre_dot || ring_dot
+        }
+        "star" => {
+            let angle = v.atan2(u);
+            let sector = ((angle - std::f64::consts::FRAC_PI_2) * 5.0 / std::f64::consts::TAU)
+                .rem_euclid(1.0);
+            let edge = 0.36 + 0.46 * (1.0 - (2.0 * sector - 1.0).abs());
+            radius <= edge
+        }
+        "ring" => radius > 0.52 && radius < 0.88,
+        "slit" => u.abs() < 0.18 || (u.abs() > 0.40 && u.abs() < 0.48),
+        _ => true,
+    };
+    if lit {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn build_gobo(id: &str) -> GoboMask {
+    let mut base = vec![0_u8; GOBO_SIZE * GOBO_SIZE];
+    for y in 0..GOBO_SIZE {
+        for x in 0..GOBO_SIZE {
+            let u = (x as f64 + 0.5) / GOBO_SIZE as f64 * 2.0 - 1.0;
+            let v = (y as f64 + 0.5) / GOBO_SIZE as f64 * 2.0 - 1.0;
+            base[y * GOBO_SIZE + x] = (gobo_alpha(id, u, v) * 255.0).round() as u8;
         }
     }
-    let mut levels = Vec::with_capacity(9);
-    levels.push((size, alpha.clone()));
-    for step in 1..9 {
-        let blur = 0.5 * step as f64 / 8.0;
-        let mut blurred = vec![0.0_f32; size * size];
+    let mut levels = Vec::with_capacity(GOBO_LEVELS);
+    levels.push((GOBO_SIZE, base.clone()));
+    for step in 1..GOBO_LEVELS {
+        let size = (GOBO_SIZE - (GOBO_SIZE - 16) * step / (GOBO_LEVELS - 1)).max(16);
+        let blur = 0.5 * step as f64 / (GOBO_LEVELS - 1) as f64;
+        let mut blurred = vec![0_u8; size * size];
         for y in 0..size {
             for x in 0..size {
                 let u = (x as f64 + 0.5) / size as f64 * 2.0 - 1.0;
                 let v = (y as f64 + 0.5) / size as f64 * 2.0 - 1.0;
                 let mut sum = 0.0;
                 for (dx, dy, weight) in BLUR_TABLE {
-                    sum += sample_grid(&alpha, size, u + dx * blur, v + dy * blur) * weight;
+                    sum += sample_grid(&base, GOBO_SIZE, u + dx * blur, v + dy * blur) * weight;
                 }
-                blurred[y * size + x] = sum as f32;
+                blurred[y * size + x] = (sum.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
         levels.push((size, blurred));
@@ -1047,6 +2014,7 @@ fn build_gobo(id: &str) -> GoboMask {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view3d::Viewport;
     use openlight_app::{Optics, Rgb, RigPosition};
 
     fn fixture(
@@ -1075,6 +2043,31 @@ mod tests {
         (f64::from(pixel[0]) + f64::from(pixel[1]) + f64::from(pixel[2])) / 3.0
     }
 
+    fn gradient(image: &LightImage) -> f64 {
+        gradient_in(image, 0, 0, image.width, image.height)
+    }
+
+    fn gradient_in(
+        image: &LightImage,
+        left: usize,
+        top: usize,
+        right: usize,
+        bottom: usize,
+    ) -> f64 {
+        let mut sum = 0.0;
+        for y in top.max(1)..bottom.min(image.height - 1) {
+            for x in left.max(1)..right.min(image.width - 1) {
+                let centre = brightness(image.pixel(x, y));
+                let right_pixel = brightness(image.pixel(x + 1, y));
+                let down = brightness(image.pixel(x, y + 1));
+                if centre > 45.0 || right_pixel > 45.0 || down > 45.0 {
+                    sum += (centre - right_pixel).powi(2) + (centre - down).powi(2);
+                }
+            }
+        }
+        sum
+    }
+
     #[test]
     fn a_white_beam_is_bright_and_neutral() {
         let rig = [fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 24.0)];
@@ -1101,7 +2094,7 @@ mod tests {
 
     #[test]
     fn a_coloured_beam_keeps_its_hue() {
-        let rig = [fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 0.05, 0.02), 28.0)];
+        let rig = [utility_fixture()];
         let camera = Camera::new(Vec3::new(0.0, -9.0, 4.0), 0.0, -8.0);
         let image = render_scene(&rig, camera, 160, 120);
         let reddish = image
@@ -1122,6 +2115,10 @@ mod tests {
         );
     }
 
+    fn utility_fixture() -> RigFixture {
+        fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 0.05, 0.02), 28.0)
+    }
+
     #[test]
     fn overlapping_beams_add_light() {
         let single = fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 44.0);
@@ -1137,7 +2134,9 @@ mod tests {
     #[test]
     fn floor_light_matches_the_cone_and_focus_softens_gobos() {
         let mut sharp = fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 30.0);
-        let focus_at_floor = (5.0_f64 / 2.0).ln() / (30.0_f64 / 2.0).ln();
+        let optics = BeamOptics::default();
+        let gobo_target = 5.0 / (1.0 + super::super::GOBO_FOCUS_SHIFT);
+        let focus_at_floor = optics.focus_level_for_distance(gobo_target, 30.0);
         sharp.focus = Some(focus_at_floor);
         sharp.gobo = Some("dots".into());
         let camera = Camera::new(Vec3::new(0.0, -10.0, 5.0), 0.0, -22.0);
@@ -1147,20 +2146,6 @@ mod tests {
         defocused.focus = Some(0.0);
         let soft = render_scene(&[defocused], camera, 180, 140);
 
-        let gradient = |image: &LightImage| -> f64 {
-            let mut sum = 0.0;
-            for y in 1..image.height - 1 {
-                for x in 1..image.width - 1 {
-                    let centre = brightness(image.pixel(x, y));
-                    let right = brightness(image.pixel(x + 1, y));
-                    let down = brightness(image.pixel(x, y + 1));
-                    if centre > 45.0 || right > 45.0 || down > 45.0 {
-                        sum += (centre - right).powi(2) + (centre - down).powi(2);
-                    }
-                }
-            }
-            sum
-        };
         assert!(
             gradient(&focused) > gradient(&soft) * 1.05,
             "a focused gobo has sharper detail: {} vs {}",
@@ -1185,6 +2170,32 @@ mod tests {
         assert!(
             brightness(focused.pixel(fx, fy)) < brightness(focused.pixel(x, y)),
             "outside the cone stays dark"
+        );
+    }
+
+    #[test]
+    fn gobo_focus_is_separate_from_beam_focus_in_pixels() {
+        let optics = BeamOptics::default();
+        let mut focus_beam = fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 24.0);
+        focus_beam.gobo = Some("dots".into());
+        let camera = Camera::new(Vec3::new(0.0, 0.0, 13.0), 0.0, -90.0);
+        let beam_level = optics.focus_level_for_distance(5.0, 24.0);
+        focus_beam.focus = Some(beam_level);
+        let beam_focused = render_scene(std::slice::from_ref(&focus_beam), camera, 220, 220);
+
+        let gobo_target = 5.0 / (1.0 + super::super::GOBO_FOCUS_SHIFT);
+        let gobo_level = optics.focus_level_for_distance(gobo_target, 24.0);
+        let mut focus_gobo = focus_beam.clone();
+        focus_gobo.focus = Some(gobo_level);
+        let gobo_focused = render_scene(&[focus_gobo], camera, 220, 220);
+
+        // Compare the pattern inside the pool, away from the pool edge.
+        let crop = |image: &LightImage| gradient_in(image, 70, 70, 150, 150);
+        assert!(
+            crop(&gobo_focused) > crop(&beam_focused) * 1.01,
+            "the gobo becomes sharper at its own focal plane: {} vs {}",
+            crop(&gobo_focused),
+            crop(&beam_focused)
         );
     }
 
@@ -1278,6 +2289,41 @@ mod tests {
         assert!(max > min + 18.0, "a gobo creates dark and light areas");
     }
 
+    #[test]
+    fn the_floor_grid_is_thin_and_gentle() {
+        let palette = Palette::new();
+        let footprint = 0.025;
+        let ground = floor_colour(Vec3::new(0.5, 0.5, 0.0), footprint, &palette);
+        let line = floor_colour(Vec3::new(1.0, 0.5, 0.0), footprint, &palette);
+        let origin = floor_colour(Vec3::new(0.0, 0.0, 0.0), footprint, &palette);
+        let to_pixel = |colour: [f64; 3]| {
+            let bytes = openlight_app::Rgb::from_linear([
+                tone_map(colour[0]),
+                tone_map(colour[1]),
+                tone_map(colour[2]),
+            ])
+            .bytes();
+            brightness([bytes[0], bytes[1], bytes[2], 255])
+        };
+        let ground = to_pixel(ground);
+        let line = to_pixel(line);
+        let origin = to_pixel(origin);
+        assert!(line > ground + 1.0, "the grid is still visible");
+        assert!(
+            line - ground < 20.0,
+            "the grid stays gentle: {ground} -> {line}"
+        );
+        assert!(
+            origin - ground < 35.0,
+            "the origin marker stays quiet: {ground} -> {origin}"
+        );
+        assert_eq!(
+            line_coverage(GRID_HALF_WIDTH + footprint, GRID_HALF_WIDTH, footprint),
+            0.0
+        );
+        assert!(line_coverage(0.0, GRID_HALF_WIDTH, footprint) < 1.0);
+    }
+
     fn benchmark_rig(count: usize) -> Vec<RigFixture> {
         const PATTERNS: [&str; 5] = ["breakup", "dots", "star", "ring", "slit"];
         (0..count)
@@ -1316,16 +2362,18 @@ mod tests {
     #[test]
     #[ignore = "performance measurement; run with --ignored --nocapture"]
     fn measure_light_render_cost() {
+        // Build the gobo masks once outside the timed loop.
+        let _ = gobo_mask("ring");
         let camera = Camera::new(Vec3::new(0.0, -12.0, 6.0), 0.0, -10.0);
         for count in [64usize, 500, 4096] {
             let rig = benchmark_rig(count);
-            let (width, height) = render_size(960.0, 675.0, &rig);
+            let (width, height) = render_size(960.0, 675.0);
             let runs = if count >= 4096 {
-                2
+                1
             } else if count >= 500 {
-                4
+                2
             } else {
-                10
+                5
             };
             let mut start = std::time::Instant::now();
             let mut pixels = 0;
@@ -1359,20 +2407,20 @@ mod tests {
     }
 
     #[test]
-    fn render_size_keeps_the_tile_aspect_for_narrow_and_huge_rigs() {
-        let large = benchmark_rig(4096);
-        let (w, h) = render_size(120.0, 400.0, &large);
-        assert!(w >= 12 && h >= 12);
+    fn render_size_uses_full_display_resolution_with_a_large_tile_cap() {
+        assert_eq!(render_size(960.0, 675.0), (960, 675));
+        assert_eq!(render_size(1920.0, 1080.0), (1920, 1080));
+        let (w, h) = render_size(120.0, 400.0);
+        assert_eq!((w, h), (120, 400));
+        let (w, h) = render_size(3840.0, 2160.0);
+        assert!(w < 3840 && h < 2160);
+        assert!(w * h <= 3_000_000 + 4000);
         assert!(
-            ((w as f64 / h as f64) - 0.3).abs() < 0.03,
-            "narrow tile keeps aspect: {w}x{h}"
+            ((w as f64 / h as f64) - (3840.0 / 2160.0)).abs() < 0.005,
+            "large tile keeps aspect: {w}x{h}"
         );
-        let (w, h) = render_size(960.0, 675.0, &large);
+        let (w, h) = render_size(1.0, 1000.0);
         assert!(w >= 12 && h >= 12);
-        assert!(
-            ((w as f64 / h as f64) - (960.0 / 675.0)).abs() < 0.03,
-            "huge rig keeps aspect: {w}x{h}"
-        );
     }
 
     #[test]
@@ -1416,7 +2464,42 @@ mod tests {
         assert_eq!(image.height, 24);
         assert_eq!(image.pixels.len(), 32 * 24);
         assert!(image.pixels.iter().all(|pixel| pixel[3] == 255));
-        let (w, h) = render_size(960.0, 675.0, &rig);
-        assert!(w > 0 && h > 0 && w * h <= 500_000);
+        let (w, h) = render_size(960.0, 675.0);
+        assert!(w > 0 && h > 0 && w * h <= 3_000_000);
+    }
+
+    #[test]
+    fn a_large_rig_uses_the_scaled_surface_path_and_still_lights_the_floor() {
+        let rig: Vec<RigFixture> = (0..270u16)
+            .map(|index| {
+                let x = (f64::from(index % 9) - 4.0) * 0.8;
+                let y = (f64::from((index / 9) % 5) - 2.0) * 0.8;
+                fixture(index + 1, (x, y, 5.0), Rgb::new(1.0, 0.3, 0.2), 24.0)
+            })
+            .collect();
+        let (sw, sh) = surface_size(120, 90, rig.len());
+        assert!(sw < 120 && sh < 90, "large rigs scale the surface buffer");
+        let camera = Camera::new(Vec3::new(0.0, -10.0, 5.0), 0.0, -15.0);
+        let image = render_scene(&rig, camera, 120, 90);
+        let lit = image
+            .pixels
+            .iter()
+            .filter(|pixel| i32::from(pixel[0]) > i32::from(pixel[1]) + 15)
+            .count();
+        assert!(lit > 20, "scaled floor pools still light the floor: {lit}");
+    }
+
+    #[test]
+    fn empty_sky_rows_copy_the_background_pixel() {
+        let camera = Camera::new(Vec3::new(0.0, -9.0, 4.0), 0.0, 10.0);
+        let image = render_scene(&[], camera, 80, 60);
+        assert_eq!(image.pixel(0, 0), background_pixel());
+        assert!(
+            image
+                .pixels
+                .iter()
+                .any(|pixel| *pixel != background_pixel()),
+            "the visible floor still differs from the background"
+        );
     }
 }

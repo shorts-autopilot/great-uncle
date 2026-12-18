@@ -18,7 +18,7 @@
         {
           "offset": 1,
           "attribute": "ColorAdd_R",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -26,7 +26,7 @@
         {
           "offset": 2,
           "attribute": "ColorAdd_G",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -34,7 +34,7 @@
         {
           "offset": 3,
           "attribute": "ColorAdd_B",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -42,7 +42,7 @@
         {
           "offset": 4,
           "attribute": "ColorAdd_W",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "White", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -63,7 +63,7 @@
         {
           "offset": 2,
           "attribute": "ColorAdd_R",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -71,7 +71,7 @@
         {
           "offset": 3,
           "attribute": "ColorAdd_G",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -79,7 +79,7 @@
         {
           "offset": 4,
           "attribute": "ColorAdd_B",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -87,7 +87,7 @@
         {
           "offset": 5,
           "attribute": "ColorAdd_W",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "White", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]

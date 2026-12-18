@@ -39,6 +39,13 @@ pub const BEAM_REACH: f64 = 30.0;
 /// Smallest edge softness, used as pixel anti-aliasing for a focused beam.
 /// Defocus grows on top of this with distance from the focus plane.
 pub const SHARP_EDGE_SOFTNESS: f64 = 0.02;
+/// Beam angle where the zoom focus coupling is one.
+pub const FOCUS_REFERENCE_BEAM_DEGREES: f64 = 20.0;
+/// A narrow zoom extends the focus plane and a wide zoom pulls it closer.
+pub const ZOOM_FOCUS_COUPLING: f64 = 0.35;
+/// The gobo gate sits behind the beam's focal plane, so the gobo image
+/// focuses at a farther throw distance than the cone edge.
+pub const GOBO_FOCUS_SHIFT: f64 = 0.18;
 
 /// A point or direction in stage space.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -378,6 +385,24 @@ impl BeamOptics {
         let focus = focus.clamp(0.0, 1.0);
         self.focus_near_m * (self.focus_far_m / self.focus_near_m).powf(focus)
     }
+
+    /// Focus level whose beam plane lands on a distance with this beam angle.
+    /// Surface distance and zoom both move the focused point.
+    pub fn focus_level_for_distance(self, distance: f64, beam_degrees: f64) -> f64 {
+        let scaled = distance / zoom_focus_scale(beam_degrees);
+        let target = scaled.clamp(self.focus_near_m, self.focus_far_m);
+        if self.focus_far_m <= self.focus_near_m {
+            return 0.5;
+        }
+        (target / self.focus_near_m).ln() / (self.focus_far_m / self.focus_near_m).ln()
+    }
+}
+
+/// Narrower beams focus farther away; wider beams focus closer. This is the
+/// focus breathing of the zoom lens, and it makes the focused point move when
+/// the operator changes Zoom.
+pub fn zoom_focus_scale(beam_degrees: f64) -> f64 {
+    (FOCUS_REFERENCE_BEAM_DEGREES / beam_degrees.clamp(1.0, 179.0)).powf(ZOOM_FOCUS_COUPLING)
 }
 
 /// One beam model shared by the volumetric light, the floor image and tests.
@@ -392,7 +417,11 @@ pub struct BeamModel {
     pub tan_half_angle: f64,
     /// Where the cone axis meets z = 0, within the reach limit.
     pub floor_hit: Option<Vec3>,
+    /// Throw distance where the beam edge is sharpest.
     pub focus_distance: f64,
+    /// Throw distance where the gobo image is sharpest. The gobo gate sits
+    /// behind the beam focal plane, so this differs from `focus_distance`.
+    pub gobo_focus_distance: f64,
     pub aperture_m: f64,
 }
 
@@ -442,21 +471,49 @@ impl BeamModel {
             .unwrap_or(BEAM_REACH)
     }
 
-    /// Blur radius in metres at a given distance from the lens. It is zero at
-    /// the focus plane and grows as the point moves away from it.
-    pub fn defocus_metres(self, distance: f64) -> f64 {
+    fn radius_at(self, distance: f64) -> f64 {
+        (distance.max(0.05) * self.tan_half_angle).max(0.05)
+    }
+
+    /// Relative blur at a distance for one focal plane. It is zero at the
+    /// plane, grows with aperture, and is symmetric in the distance ratio
+    /// on either side of focus. A wider beam has a deeper depth of field.
+    fn relative_defocus_at(self, distance: f64, focus: f64) -> f64 {
         let distance = distance.max(0.05);
-        let delta = (distance - self.focus_distance).abs();
-        (4.0 * self.aperture_m * delta / self.focus_distance.max(0.5))
-            .min(distance * self.tan_half_angle * 0.9)
+        let focus = focus.max(0.05);
+        let delta = (distance - focus).abs();
+        let slope = self.tan_half_angle.max(1e-4);
+        (4.0 * self.aperture_m / slope) * delta / (distance + focus)
+    }
+
+    fn defocus_at(self, distance: f64, focus: f64) -> f64 {
+        let radius = self.radius_at(distance);
+        (self.relative_defocus_at(distance, focus) * radius).min(radius * 0.9)
+    }
+
+    /// Blur radius in metres at a given distance from the lens. It is zero at
+    /// the beam focus plane and grows as the point moves away from it.
+    pub fn defocus_metres(self, distance: f64) -> f64 {
+        self.defocus_at(distance, self.focus_distance)
+    }
+
+    /// Blur radius in metres of the gobo image at a given distance from the
+    /// lens. It uses the gobo focal plane, not the beam focal plane.
+    pub fn gobo_defocus_metres(self, distance: f64) -> f64 {
+        self.defocus_at(distance, self.gobo_focus_distance)
     }
 
     /// Normalised radial softness at a distance. A sharp edge is 2% of the
     /// beam radius; a defocused edge widens toward the clamp.
     pub fn radial_softness(self, distance: f64) -> f64 {
-        let radius = (distance * self.tan_half_angle).max(0.05);
-        (SHARP_EDGE_SOFTNESS + self.defocus_metres(distance) / radius)
+        (SHARP_EDGE_SOFTNESS + self.relative_defocus_at(distance, self.focus_distance))
             .clamp(SHARP_EDGE_SOFTNESS, 0.9)
+    }
+
+    /// Relative gobo blur at a distance, using the gobo focal plane.
+    pub fn gobo_softness(self, distance: f64) -> f64 {
+        self.relative_defocus_at(distance, self.gobo_focus_distance)
+            .clamp(0.0, 0.9)
     }
 
     /// Test a point against the cone. Returns axial distance, normalised
@@ -510,9 +567,16 @@ pub fn beam_model(
         .map(|hit| (hit - position).length())
         .filter(|distance| *distance <= BEAM_REACH)
         .unwrap_or(BEAM_REACH);
+    let zoom_scale = zoom_focus_scale(beam_degrees);
     let focus_distance = focus
-        .map(|level| optics.focus_distance(level))
+        .map(|level| optics.focus_distance(level) * zoom_scale)
         .unwrap_or(surface_distance);
+    let gobo_focus_distance = if focus.is_some() {
+        focus_distance * (1.0 + GOBO_FOCUS_SHIFT)
+    } else {
+        // A profile with no Focus channel keeps its surface and gobo sharp.
+        surface_distance
+    };
     Some(BeamModel {
         apex: position,
         direction,
@@ -522,6 +586,7 @@ pub fn beam_model(
         tan_half_angle: half_angle.tan(),
         floor_hit,
         focus_distance,
+        gobo_focus_distance,
         aperture_m: optics.aperture_m,
     })
 }
@@ -966,6 +1031,41 @@ mod tests {
         assert!(focused.defocus_metres(plane * 2.0) > focused.defocus_metres(plane * 1.2));
         assert!(focused.radial_softness(plane * 2.0) > focused.radial_softness(plane));
         assert!(plane >= optics.focus_near_m && plane <= optics.focus_far_m);
+
+        // Both ends of the Focus control soften a surface in the middle of
+        // the range; the sharpest point changes with distance and Zoom.
+        let near = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(0.0), optics)
+            .unwrap()
+            .radial_softness(6.0);
+        let far = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(1.0), optics)
+            .unwrap()
+            .radial_softness(6.0);
+        let best = optics.focus_level_for_distance(6.0, 20.0);
+        assert!(best > 0.25 && best < 0.75, "best focus {best}");
+        assert!(focused.radial_softness(6.0) < near && focused.radial_softness(6.0) < far);
+        assert!(near > 0.5 && far > 0.5, "the ends are soft: {near} / {far}");
+
+        let narrow = optics.focus_level_for_distance(6.0, 10.0);
+        let wide = optics.focus_level_for_distance(6.0, 45.0);
+        assert!(
+            (narrow - wide).abs() > 0.05,
+            "zoom moves the sharp Focus value: {narrow} vs {wide}"
+        );
+        let higher = optics.focus_level_for_distance(10.0, 20.0);
+        assert!(higher > best, "a farther surface needs more Focus");
+
+        // The gobo gate has its own focal plane, so its best Focus differs.
+        let gobo_plane = focused.gobo_focus_distance;
+        assert!(gobo_plane > plane);
+        assert!(focused.gobo_softness(plane) > 0.0);
+        assert!(focused.gobo_softness(gobo_plane) < 1e-9);
+        assert!(focused.defocus_metres(gobo_plane) > 0.0);
+        let gobo_best = (gobo_plane / zoom_focus_scale(20.0) / optics.focus_near_m).ln()
+            / (optics.focus_far_m / optics.focus_near_m).ln();
+        assert!(
+            (gobo_best - best).abs() > 0.03,
+            "gobo and beam focus differ: {gobo_best} vs {best}"
+        );
     }
 
     #[test]

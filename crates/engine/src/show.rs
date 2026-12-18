@@ -502,7 +502,15 @@ impl Show {
             }
         }
         mode.channel_for(attribute)
-            .map(|channel| channel.level_from_raw(channel.default_raw))
+            .map(|channel| {
+                if channel.default_raw == 0
+                    && crate::fixture_type::is_additive_colour(&channel.attribute)
+                {
+                    1.0
+                } else {
+                    channel.level_from_raw(channel.default_raw)
+                }
+            })
             .unwrap_or(0.0)
     }
 
@@ -2659,6 +2667,11 @@ mod tests {
         assert_eq!(show.home_level(&show.fixtures[0], "Dimmer"), 0.0);
         assert!(!show.has_home(&show.fixtures[0], "Pan"));
 
+        assert_eq!(
+            show.home_level(&show.fixtures[0], "ColorAdd_R"),
+            1.0,
+            "an additive colour emitter defaults to full instead of black"
+        );
         show.fixture_types[0].modes[0].channels[1].default_raw = 128;
         let red = show.home_level(&show.fixtures[0], "ColorAdd_R");
         assert!((red - 128.0 / 255.0).abs() < 1e-9);

@@ -353,8 +353,17 @@ mod tests {
     fn renders_all_slots_of_each_universe() {
         let frame = program(&demo_show(), &Levels::new(), &masters());
         assert_eq!(frame.len(), 1);
-        assert_eq!(frame.get(1).unwrap().len(), DMX_SLOTS);
-        assert!(frame.get(1).unwrap().iter().all(|slot| *slot == 0));
+        let slots = frame.get(1).unwrap();
+        assert_eq!(slots.len(), DMX_SLOTS);
+        assert_eq!(slots[0], 0, "dimmer home is off");
+        assert!(
+            slots[1..4].iter().all(|slot| *slot == 255),
+            "additive colours default to full"
+        );
+        assert!(
+            slots[4..].iter().all(|slot| *slot == 0),
+            "unused slots stay zero"
+        );
     }
 
     #[test]
@@ -385,7 +394,12 @@ mod tests {
         let programmer = programmer(&show, &[(1, "Dimmer", 1.0)]);
         let frame = program(&show, &programmer, &masters());
         assert_eq!(frame.slot(1, 1), Some(255));
-        assert_eq!(frame.slot(1, 2), Some(0));
+        assert_eq!(
+            frame.slot(1, 2),
+            Some(255),
+            "additive colour defaults to full"
+        );
+        assert_eq!(frame.slot(1, 5), Some(0), "unpatched slot stays zero");
         assert_eq!(frame.slot(1, 512), Some(0));
     }
 
@@ -405,7 +419,11 @@ mod tests {
         let frame = program(&show, &Levels::new(), &masters());
         assert_eq!(frame.slot(1, 1), Some(128));
         assert_eq!(frame.slot(1, 2), Some(64));
-        assert_eq!(frame.slot(1, 3), Some(0), "no home, no value");
+        assert_eq!(
+            frame.slot(1, 3),
+            Some(255),
+            "additive colour without a home defaults to full"
+        );
     }
 
     #[test]
@@ -845,7 +863,7 @@ mod tests {
             0.5,
             "highlight is scaled by the grand master"
         );
-        assert_eq!(stage.output_level(fixture, "ColorAdd_R"), 0.0);
+        assert_eq!(stage.output_level(fixture, "ColorAdd_R"), 1.0);
     }
 
     #[test]

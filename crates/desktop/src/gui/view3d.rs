@@ -104,7 +104,11 @@ fn paint_stage(
         return;
     }
 
-    let pixel_size = render_size(rect.width(), rect.height(), rig);
+    let pixels_per_point = f64::from(ctx.pixels_per_point().max(0.5));
+    let pixel_size = render_size(
+        (f64::from(rect.width()) * pixels_per_point) as f32,
+        (f64::from(rect.height()) * pixels_per_point) as f32,
+    );
     let key = RenderKey {
         rect_bits: [
             rect.min.x.to_bits(),
@@ -337,9 +341,30 @@ mod tests {
     #[test]
     fn a_small_tile_produces_a_small_image() {
         let rig = [fixture(1, 4.0, 1.0)];
-        let (w, h) = render_size(120.0, 90.0, &rig);
-        assert!(w > 0 && h > 0);
+        let (w, h) = render_size(120.0, 90.0);
+        assert_eq!((w, h), (120, 90));
         let image = render_scene(&rig, Camera::default(), 32, 24);
         assert_eq!(image.pixels.len(), 32 * 24);
+    }
+
+    #[test]
+    fn the_stage_texture_uses_display_pixels_for_high_dpi_tiles() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        let rig = [fixture(1, 4.0, 1.0)];
+        let ctx = eframe::egui::Context::default();
+        ctx.set_pixels_per_point(1.5);
+        let mut cache = ViewerRenderCache::default();
+        let _ = ctx.run(
+            eframe::egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                let painter = ctx.layer_painter(eframe::egui::LayerId::background());
+                paint_stage(ctx, &mut cache, &painter, rect, &rig, Camera::default());
+            },
+        );
+        let key = cache.key.expect("the stage rendered");
+        assert_eq!(key.pixel_size, (600, 450));
     }
 }

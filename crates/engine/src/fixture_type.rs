@@ -23,6 +23,14 @@ pub fn is_gobo_pattern(id: &str) -> bool {
         .any(|known| known.eq_ignore_ascii_case(id.trim()))
 }
 
+/// Additive colour emitters (`ColorAdd_R`, `ColorAdd_G`, `ColorAdd_B`,
+/// `ColorAdd_W`, ...) default to full so an unprogrammed fixture is white.
+/// Subtractive CMY channels stay at zero because zero subtraction is white.
+pub fn is_additive_colour(attribute: &str) -> bool {
+    let lower = attribute.trim().to_ascii_lowercase();
+    lower == "coloradd" || lower.starts_with("coloradd_")
+}
+
 /// Physical optics used by the 3D Viewer. Defaults keep older profiles usable.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -230,21 +238,15 @@ impl FixtureType {
         }
         match key.as_str() {
             "generic rgb par" => {
-                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
-                    self.home.insert(name.to_string(), 1.0);
-                }
+                self.default_additive_colours();
                 true
             }
             "generic rgbw par" => {
-                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B", "ColorAdd_W"] {
-                    self.home.insert(name.to_string(), 1.0);
-                }
+                self.default_additive_colours();
                 true
             }
             "generic moving wash" => {
-                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B", "ColorAdd_W"] {
-                    self.home.insert(name.to_string(), 1.0);
-                }
+                self.default_additive_colours();
                 self.home.entry("Focus".to_string()).or_insert(0.5);
                 self.optics = Optics {
                     focus_near_m: 1.5,
@@ -255,9 +257,7 @@ impl FixtureType {
                 true
             }
             "generic moving spot" => {
-                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
-                    self.home.insert(name.to_string(), 1.0);
-                }
+                self.default_additive_colours();
                 self.home.entry("Focus".to_string()).or_insert(0.5);
                 self.optics = Optics {
                     focus_near_m: 2.0,
@@ -281,6 +281,22 @@ impl FixtureType {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Full home and full DMX default for every additive colour emitter.
+    fn default_additive_colours(&mut self) {
+        for attribute in &self.attributes {
+            if is_additive_colour(&attribute.name) {
+                self.home.insert(attribute.name.clone(), 1.0);
+            }
+        }
+        for mode in &mut self.modes {
+            for channel in &mut mode.channels {
+                if is_additive_colour(&channel.attribute) {
+                    channel.default_raw = 255;
+                }
+            }
         }
     }
 }

@@ -50,7 +50,7 @@
         {
           "offset": 6,
           "attribute": "ColorAdd_R",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -58,7 +58,7 @@
         {
           "offset": 7,
           "attribute": "ColorAdd_G",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]
@@ -66,7 +66,7 @@
         {
           "offset": 8,
           "attribute": "ColorAdd_B",
-          "default_raw": 0,
+          "default_raw": 255,
           "functions": [
             { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
           ]

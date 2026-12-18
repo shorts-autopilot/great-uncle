@@ -88,9 +88,11 @@ timecode, playbacks and masters, running playbacks, DMX sheet, status, command
 line and command line history. Board keys append to the command line as on the
 desk, and Please or Enter runs the line; faders stay live. `Fixture 1 Position
 2 0 -3` and `Group 1 Position …` place fixtures in metres on a Z-up stage, and
-the **3D Viewer** tile paints them: boxes with numbers, a one-metre floor grid,
-translucent beams and tinted floor pools from the same rendered levels as the
-Fixture Sheet. The wheel dollies along the line of sight, left drag orbits and
+the **3D Viewer** tile paints them at full display resolution: boxes with
+numbers, a thin quiet floor grid, depth-correct additive beams, exact cone floor
+pools, Focus and gobo optics (with distance/Zoom focus and a separate gobo focal
+plane) from the same rendered levels as the Fixture Sheet. The wheel dollies
+along the line of sight, left drag orbits and
 right drag pans, and each window keeps its own session-only camera. The
 **Encoder Bar** tile has eight feature tabs over four encoder display boxes;
 scrolling or dragging an active virtual wheel sends the existing `At
@@ -103,7 +105,7 @@ tests and the MSRV job need no display.
 ## Quick start
 
 ```bash
-cargo test --workspace            # 733 tests, no hardware needed
+cargo test --workspace            # 737 tests, no hardware needed
 cargo run -p openlight-console    # interactive console
 cargo run -p openlight-console -- --ui   # full-screen terminal shell
 cargo run -p openlight-desktop --features gui   # native window

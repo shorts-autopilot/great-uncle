@@ -14,26 +14,34 @@ All notable changes to OpenLight are recorded here. The format follows
   encodes to sRGB and uploads one egui texture; crisp labels and markers stay in
   egui. White emits neutral white, coloured beams keep their hue, overlapping
   beams add brightness, fixture bodies hide light behind them, floor pools use
-  the exact shared cone edge rays, and volumetric shafts, floor images and gobo
-  projections use the same Focus blur and mask. Profiles gain optional Focus
-  optics (`focus_near_m`, `focus_far_m`, `aperture_m`, `default_focus`) and
-  named gobo pattern IDs; `.olft` is now v2 and still reads v1 with defaults.
-  Built-in RGB, RGBW, moving wash and moving spot profiles home additive colour
-  to white so unprogrammed fixtures are not black, and the generic moving spot
-  gains five named gobos — Breakup, Dots, Star, Ring and Slit — with Focus
-  optics; old `Gobo 1`…`Gobo 5` names keep deterministic fallback patterns.
+  the exact shared cone edge rays. Focus distance now depends on the surface
+  distance and Zoom, and the gobo has its own focal plane behind the beam focal
+  plane, so sharpness differs between the beam edge and the projected pattern.
+  Profiles gain optional Focus optics (`focus_near_m`, `focus_far_m`,
+  `aperture_m`, `default_focus`) and named gobo pattern IDs; `.olft` is now v2
+  and still reads v1 with defaults. Every additive colour channel defaults to
+  100 % (255 raw, 1.0 home) in built-in RGB, RGBW, moving wash and moving spot
+  profiles, in profile construction and in legacy built-in upgrades, so
+  unprogrammed fixtures are not black; explicit non-zero profile defaults are
+  respected and subtractive CMY stays at 0. The generic moving spot gains five
+  named gobos — Breakup, Dots, Star, Ring and Slit — with Focus optics; old
+  `Gobo 1`…`Gobo 5` names keep deterministic fallback patterns.
   Show format v18 embeds these fields, upgrades untouched embedded built-ins on
   load and upgrades untouched legacy library files while keeping edited or
   imported profiles. **Show v18 and `.olft` v2 are one-way: keep a backup before
-  upgrading or downgrading.** The solid scene, projection, gobo blur levels
-  and viewer textures are cached; beams are restricted to projected bounds,
-  empty coarse blocks are skipped, and internal resolution and volume samples
-  step down deterministically for large rigs without dropping beams at the
-  normal 64-beam limit. Headless pixel tests cover colour, overlap, cone-boundary
-  pools, gobos, focus, depth order and small tiles; the ignored
-  `measure_light_render_cost` benchmark records 100 ms at 64 fixtures, 87 ms at
-  500 and 148 ms at 4 096 on the development host. Visual display testing is
-  still required on a machine with a display.
+  upgrading or downgrading.** Floor, grid, fixture bodies and normal-rig gobo
+  pools render at full display resolution (capped only at 3 000 000 pixels),
+  with a much thinner, anti-aliased and quieter floor grid. Only very large
+  rigs scale their floor surface-light and soft volumetric buffers down, body-
+  surface light is skipped above 256 beams while solid bodies keep their base
+  shading, and all beams still contribute; the solid scene, projection, gobo
+  blur ladder and viewer textures are cached. Headless tests cover colour, overlap,
+  cone-boundary pools, gobos, distance and Zoom focus, the separate gobo focal
+  plane, the gentle grid, full-resolution sizing, additive colour defaults,
+  depth order and small tiles; the ignored `measure_light_render_cost` benchmark
+  records roughly 93 ms full / 64 ms light-only at 64 fixtures, 110–130 / 78 ms
+  at 500 and 160–165 / 115–125 ms at 4 096 on the development host. Visual
+  display testing is still required on a machine with a display.
 - An Encoder Bar window: a landscape tile (default 8 × 3 cells, minimum
   4 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
   Control and Shapers — above four encoder display boxes. Each tab fills the

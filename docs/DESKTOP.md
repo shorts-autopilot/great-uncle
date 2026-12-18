@@ -61,24 +61,30 @@ beams every 400 ms and takes a full snapshot every 2 s.
 The 3D Viewer is a normal tile: title bar, close button, title-bar drag and
 corner resize behave like every other window, and its camera and rendered
 texture belong to that window alone. A pure-Rust software renderer draws floor,
-one-metre grid, origin marker, fixture bodies, additive volumetric beams,
-exact cone floor pools and gobo projections into one linear RGB image with a
-depth buffer, tone-maps it to sRGB and uploads one clipped egui texture per
-open viewer; crisp labels and markers are drawn on top by egui. White emits
-white, coloured beams keep their hue, overlapping beams brighten, and fixture
-bodies hide light behind them. Focus and gobo channels from the profile drive
-focus blur and projected patterns; generated spot profiles have Breakup, Dots,
-Star, Ring and Slit gobos. The stage is projected into the window's own body,
+thin quiet one-metre grid, origin marker, fixture bodies, additive volumetric
+beams, exact cone floor pools and gobo projections into one linear RGB image
+with a depth buffer, tone-maps it to sRGB and uploads one clipped egui texture
+per open viewer; crisp labels and markers are drawn on top by egui. White
+emits white, coloured beams keep their hue, overlapping beams brighten, and
+fixture bodies hide light behind them. Focus and gobo channels from the profile
+drive focus blur and projected patterns: the focused distance changes with
+surface distance and Zoom, and the gobo has its own focal plane separate from
+the beam edge. Generated spot profiles have Breakup, Dots, Star, Ring and Slit
+gobos, and every additive colour channel defaults to 100 % on built-in
+profiles. The stage is projected into the window's own body,
 so a small tile shows the same picture as a large one, scaled and centred on
 the tile. The wheel dollies along the line of sight, a left drag turns the
 camera in place and a right drag pans it so the content follows the pointer.
 Positions and profile optics are show data (`Fixture 1 Position 2 0 -3`);
 cameras and textures are session UI state and are never saved, journaled or
-sent as a command. Each beam is restricted to its projected bounds, off-screen
-and dark fixtures are skipped, and internal resolution steps down deterministically
-for large tiles and rigs without silently dropping beams at the normal 64-beam
-limit; gobo blur levels and the solid scene are cached, and the texture only
-re-renders when the tile, camera or rig changes.
+sent as a command. Each beam is restricted to its projected row spans, off-screen
+and dark fixtures are skipped, and solid floor, grid and bodies plus normal-rig
+gobo pools render at full display resolution (capped only at 3 000 000 pixels).
+Only very large rigs scale the floor surface-light and soft volumetric buffers
+down deterministically (body-surface light is skipped above 256 beams while
+solid bodies keep their shading), without silently dropping beams at the normal
+64-beam limit; gobo blur levels and the solid scene are cached, and the texture
+only re-renders when the tile, camera or rig changes.
 
 The Fixture Sheet is read-only and reads each parameter in the attribute's own
 terms: pan and tilt in degrees with 0° in the middle, intensities in percent,

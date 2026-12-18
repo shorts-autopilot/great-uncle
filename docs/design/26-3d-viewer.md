@@ -5,8 +5,10 @@
 **State** built. The viewer keeps the existing positions, workspace and session
 cameras. The light-rendering rebuild replaced the alpha-blended triangle
 painter with a depth-correct additive software renderer, added Focus and gobo
-optics, and made built-in colour profiles default to white. Visual display
-testing on a machine with a display is still required.
+optics, gave Focus distance and Zoom coupling with a separate gobo focal plane,
+made the floor grid thin and quiet at full display resolution, and made every
+additive colour channel default to 100 %. Visual display testing on a machine
+with a display is still required.
 
 ## Problem
 
@@ -48,14 +50,21 @@ on top:
 Fixture profiles gain optional Focus optics and gobo patterns:
 
 - **Generic RGB PAR**, **RGBW PAR**, **Moving Wash** and **Moving Spot** default
-  their additive colour channels to white, so an unprogrammed fixture is not
-  black. An operator can still program black.
+  every additive colour channel to 100 % (white), so an unprogrammed fixture is
+  not black. Profile construction and legacy embedded built-in upgrades write a
+  full 255 default and a 1.0 home for additive channels; an explicit non-zero
+  profile default is respected, and an operator can still program black.
+  Subtractive CMY stays at 0 because zero subtraction is white.
 - **Generic Moving Spot** has five named gobos with metadata: Breakup, Dots,
   Star, Ring and Slit, plus Focus optics with a useful 50 % home. Named index
   commands (`Fixture 1 Gobo 2`, names) still work.
 - Profiles without Focus stay sharp at their surface hit. Profiles with Focus
-  map the channel through the near/far distance range; points at the focus plane
-  are sharp, and blur grows with distance from it and aperture.
+  map the channel logarithmically through the near/far distance range. The
+  focused distance depends on the surface distance and on Zoom: narrower beams
+  focus farther and wider beams focus closer. Blur is symmetric around the focal
+  plane and grows with aperture and distance from focus. A gobo has its own
+  focal plane behind the beam focal plane, so the same Focus setting can give a
+  sharp beam edge and a soft gobo, or the reverse.
 
 Camera controls are the whole interaction:
 
@@ -147,10 +156,15 @@ from fixture position, pan, tilt, zoom, Focus level, gobo and the floor height:
   the same ray/plane intersection; `floor_footprint` collects those hits. There
   is no separate ellipse formula, so every edge ray that reaches the floor lands
   exactly on the pool boundary. Shallow beams produce the true conic section.
-- Focus maps logarithmically between `focus_near_m` and `focus_far_m`. Defocus
-  grows with `|distance - focus distance|` and aperture, is zero at the focus
-  plane, and widens and softens both the beam edge and gobo image. Without a
-  Focus channel the focus distance is the surface hit, so the surface is sharp.
+- Focus maps logarithmically between `focus_near_m` and `focus_far_m`. A Zoom
+  factor `(20° / beam°)^0.35` shifts that range, so the focused distance changes
+  when Zoom changes. The gobo focal distance is `beam focus * 1.18`, a separate
+  plane from the beam focus. Relative defocus is
+  `4 * aperture / tan(half_angle) * |D - F| / (D + F)`, so it is symmetric on
+  both sides of focus and a wider beam has more depth of field. The beam edge
+  and the gobo image use their own plane: radial edge softness uses the beam
+  focus, gobo blur uses the gobo focus. Without a Focus channel the beam is
+  sharp at its surface hit and the gobo is sharp at its surface distance.
 - A fixture on or below the floor casts no beam. An upward beam ends in air and
   has no floor pool. Reach is capped at 30 m.
 
@@ -163,24 +177,38 @@ crisp in egui; the image clips strictly to the pane rectangle.
 
 1. **Solid scene.** Floor, one-metre grid, origin marker and fixture bodies are
    drawn first with a z-buffer, storing linear base colour, depth, normal and
-   owner fixture index.
+   owner fixture index. Solid geometry stays at the full tile resolution (bounded
+   only at 3 000 000 pixels). Grid lines are thin anti-aliased world lines
+   (0.004 m half-width) over a quiet palette: ground sRGB (11, 13, 17), grid
+   (20, 24, 31), and a short 0.24 m origin cross in (20, 31, 26).
 2. **Surface light.** For floor and body hits, the shared cone test supplies
    axial distance and normalized radius. Exact beam/floor and beam/body hits use
-   the same cone, edge softness, focus blur and gobo mask as the shaft.
+   the same cone, beam-edge softness, gobo plane blur and gobo mask as the shaft.
+   Floor pools and body-surface lighting stay at full display resolution up to
+   256 lit beams. Above 256 beams, floor pools use a scaled surface-light buffer
+   (0.34, 0.22 and 0.12 linear scale) added back with bilinear filtering, and
+   fixture bodies keep their solid base shading without extra body-surface
+   light.
 3. **Volumetric light.** View rays are intersected with the cone analytically,
-   clipped to the first solid hit and integrated additively along the ray.
-4. **Gobos.** Procedural masks are cached by ID. Each mask stores nine
-   pre-blurred levels built once from a cached nine-tap disk table; adjacent
-   levels blend continuously, and the blur level follows Focus distance and
-   beam radius. The same projected coordinates
-   and mask control the floor image and the beam shaft; dark gobo areas remove
-   light. The floor image is foreshortened by the real hit geometry.
+   clipped to the first solid hit and integrated additively along the ray. The
+   soft shaft buffer uses an adaptive scale: 1.0 up to 4 beams, 0.6 to 16, 0.28
+   to 64, 0.22 to 256, 0.13 to 1 024, 0.09 to 2 048 and 0.06 above that, with
+   3 / 2 / 1 depth samples for up to 4 / 16 / more beams. It is bilinearly
+   upsampled into the full-resolution surface and solid image.
+4. **Gobos.** Procedural masks are cached by ID. Each mask stores 33 pre-blurred
+   levels, from a crisp 256-pixel mask down to a soft 16-pixel level, built once
+   from a cached nine-tap disk table. The blur ladder is fine enough that a
+   small focus change still changes the image without blending two textures per
+   pixel. The same projected coordinates and mask control the floor image and
+   the beam shaft; dark gobo areas remove light. The floor image is foreshortened
+   by the real hit geometry.
 5. **Colour and tone.** Fixture sRGB is converted to linear once per snapshot,
    multiplied by dimmer and surface/volume gains, added across all beams, then
-   passed through a soft `1 - exp(-3x)` highlight roll-off and encoded to sRGB.
-   White emits neutral white, coloured beams keep their hue, overlapping beams
-   brighten toward white, and dark gobos remove light. There are no black alpha
-   fills.
+   passed through a fast highlight roll-off approximating `1 - exp(-3x)` and a
+   prebuilt sRGB lookup table. Empty sky rows copy a precomputed background
+   pixel. White emits neutral white, coloured beams keep their hue, overlapping
+   beams brighten toward white, and dark gobos remove light. There are no black
+   alpha fills.
 
 `SceneRenderer` caches the projection and solid scene by tile size, camera and
 solid-body fingerprint, so a snapshot that only changes dimmer, colour, focus or
@@ -191,56 +219,70 @@ are global `OnceLock` caches.
 
 ### Efficiency and level of detail
 
-- Each beam is clipped to its projected bounds. Off-screen fixtures, zero
-  dimmer, error rows, floor-level fixtures and zero-colour fixtures are skipped.
-- Coarse 8 × 8 blocks probe the cone before per-pixel work and skip empty corners
-  of the bounds. Thin or small beams (a narrow bound or under 6° half-angle)
-  bypass the probe so no beam can vanish.
-- Internal resolution is deterministic from tile size and the number of lit
-  fixtures: a large tile is capped at 64 000 internal pixels and large rigs step
-  down in stable stages. Beams are never silently dropped at the normal 64-beam
-  limit; lower resolution and lower volume sample counts are used instead.
-- Volume integration uses 3 samples up to 64 beams, 2 up to 512 and 1 above
-  that. Large images render in row bands with scoped standard-library threads
-  (at most 8); small tiles and small rigs use the same code single-threaded.
+- Each beam is clipped to its projected row spans for the surface pool,
+  volumetric shaft and body box. Off-screen fixtures, zero dimmer, error rows,
+  floor-level fixtures and zero-colour fixtures are skipped.
+- Output pixels always match the tile's display resolution, capped only at
+  3 000 000 pixels so a maximised 4K viewer cannot demand unbounded memory and
+  the short side stays at least 12 pixels. Floor, grid, bodies and normal-rig
+  gobo pools are full resolution. Only very large rigs step their surface-light
+  and volumetric buffers down in stable stages; beams are never silently dropped
+  at the normal 64-beam limit.
+- Large images, volumes and surfaces render in dynamic row bands with scoped
+  standard-library threads (at most 8) writing directly into preallocated
+  buffers. Beam hulls, floor-pool spans and volume spans are also prepared in
+  parallel, with lower-polygon hulls only for rigs over 256 and 1 024 fixtures.
+  Unnormalised rays remove a square root per pixel, empty sky rows bypass tone
+  mapping, and small tiles or rigs use the same code single-threaded.
 - Existing world limits and snapshot cadence stay unchanged. The viewer reads
   the owned rig snapshot only; the engine lock is never held while painting.
 
 The ignored benchmark is
 `measure_light_render_cost` in `view3d/light.rs`. On the 8-core development host
-at 960 × 675 logical tile size, release average frame times were:
+at 960 × 675 display tile size, release average frame times were:
 
-| Fixtures | Internal size | Full frame | Light-only (cached solid) |
+| Fixtures | Output / light buffers | Full frame | Light-only (cached solid) |
 |---|---|---|---|
-| 64 | 302 × 212 | 100 ms | 78 ms |
-| 500 | 108 × 76 | 87 ms | 70 ms |
-| 4 096 | 17 × 12 | 148 ms | 132 ms |
+| 64 | 960 × 675, volume 269 × 189 | ≈93 ms | ≈64 ms |
+| 500 | 960 × 675, surface 326 × 230, volume 125 × 88 | ≈110–130 ms | ≈78 ms |
+| 4 096 | 960 × 675, surface 115 × 81, volume 58 × 41 | ≈160–165 ms | ≈115–125 ms |
 
-The 64- and 500-fixture cases stay near interactive rates; a 4 096-fixture rig
-uses coarse internal resolution as its level of detail while still rendering
-every beam. The benchmark is a repeatable measurement on one host, not a frame
-rate guarantee for slower machines. The engine listing measurement remains in `engine.rs`; its snapshot
-cadence floors are unchanged.
+The 64-fixture case renders every floor pool, body and solid at full display
+resolution while its soft shafts use a 269 × 189 buffer; the 500- and
+4 096-fixture cases use adaptive light-buffer detail while still drawing crisp
+full-resolution solid floor, grid and bodies and rendering every beam. The
+benchmark is a repeatable measurement on one host, not a frame rate guarantee
+for slower machines. The engine listing measurement remains in `engine.rs`; its
+snapshot cadence floors are unchanged.
 
 ### Tests
 
 - **profiles and show** — `.olft` v1 loads with default optics and saves as v2;
-  invalid optics and gobo IDs are rejected; the generic moving spot has white
-  homes, named gobos and Focus; v17 loads and upgrades embedded old built-ins
-  to white homes and saves as v18; untouched old RGB, RGBW, wash and spot
-  built-ins upgrade in the library while edited copies stay untouched.
+  invalid optics and gobo IDs are rejected; the generic moving spot has named
+  gobos and Focus; every built-in RGB, RGBW, wash and spot additive channel has
+  `default_raw == 255` and home 1.0; v17 loads and upgrades embedded old
+  built-ins to full additive homes and saves as v18; untouched old RGB, RGBW,
+  wash and spot built-ins upgrade in the library while edited copies stay
+  untouched; an explicit non-zero profile default is respected.
 - **engine** — one `Stage` feeds sheet and rig; rig rows expose linear colour,
   Focus via physical level, resolved named gobo, fallback pattern for old
   `Gobo 3`, and `None` for Open; optics limits come from the profile.
 - **shared geometry** — edge rays and floor footprint agree; shallow beams use
-  the real conic footprint; focus is sharp at its plane and softer away; zero
-  dimmer or fixtures on/below the floor cast nothing; upward beams have no
-  pool; old gobo names map to fallback patterns.
+  the real conic footprint; focus is sharp at its plane and softer away; the
+  sharp Focus level moves with surface distance and Zoom; the gobo focal plane
+  is separate from the beam focal plane; zero dimmer or fixtures on/below the
+  floor cast nothing; upward beams have no pool; old gobo names map to fallback
+  patterns.
 - **renderer pixels** — white beam is bright and neutral; coloured beam keeps
   its hue; overlapping beams add brightness; floor pool matches the cone
   boundary pixel-for-pixel; gobo creates dark and light areas in pool and beam;
-  focus distance changes sharpness; fixture bodies hide light behind them;
-  small tiles stay inside their size; the cache key changes with rig state.
+  focus distance changes sharpness and the gobo focus differs from the beam
+  focus in pixels; a small focus change changes gobo blur continuously; the
+  floor grid is thin and low-contrast; fixture bodies hide light behind them;
+  small tiles stay inside their size; display sizing keeps full resolution and
+  caps very large tiles; the scaled >256-beam surface path still lights the
+  floor; empty sky rows copy the background pixel; the cache key changes with
+  rig state.
 - **egui paint** — the tile image fills the pane rect and labels stay inside the
   tile; a press reaches the pane's own layer; projection stays tile-relative.
 - **camera and workspace** — all existing camera sign, pan, orbit, dolly,
@@ -270,9 +312,12 @@ cadence floors are unchanged.
 - **Format upgrades are one-way.** Show v18 and `.olft` v2 cannot be read by
   older builds. Backups are required before downgrading; old loaders and
   upgrades are tested.
-- **Very large rigs trade sharpness for time.** At 4 096 fixtures the internal
-  image is deliberately coarse and the shaft is one-sample; all beams still
-  contribute floor light and bounds are never silently dropped at 64 beams.
+- **Very large rigs trade light-buffer sharpness for time.** At 4 096 fixtures
+  the full-resolution solid floor, grid and bodies stay crisp and keep their
+  base shading, while the floor surface-light and shaft buffers use coarse
+  adaptive scales, body-surface light is skipped and shafts use one sample; all
+  beams still contribute floor light and bounds are never silently dropped at
+  64 beams.
 - **All fixtures default to the origin.** A fresh rig is a stack until it is
   positioned; that is the requested default, not auto-placement.
 - **Software renderer on the UI thread.** Rendering is isolated in a cache and

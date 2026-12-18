@@ -10975,6 +10975,7 @@ mod tests {
         let start = engine.clock();
         engine.tick(start);
         engine.execute("Fixture 1 At 50").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 0").unwrap();
         engine.execute("Store Effect 1 Rate 1/4").unwrap();
         engine.execute("Effect 1 On").unwrap();
         engine
@@ -13204,7 +13205,14 @@ mod tests {
         }
         assert_eq!(
             texts(&table.rows[0]),
-            [Some("80%"), None, Some("60%"), Some("0%"), Some("0%"), None]
+            [
+                Some("80%"),
+                None,
+                Some("60%"),
+                Some("100%"),
+                Some("100%"),
+                None
+            ]
         );
         assert_eq!(
             texts(&table.rows[1]),
@@ -13461,6 +13469,8 @@ mod tests {
         engine.execute("Fixture 1 At Focus 50").unwrap();
         engine.execute("Fixture 1 Gobo 2").unwrap();
         engine.execute("Fixture 1 At ColorAdd_R 100").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_G 0").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_B 0").unwrap();
         let row = engine.rig_rows().remove(0);
         assert_eq!(row.focus, Some(0.5));
         assert_eq!(row.gobo.as_deref(), Some("breakup"));
@@ -13692,7 +13702,7 @@ mod tests {
         engine.execute("Fixture 1").unwrap();
         let outcome = engine.execute("Color").unwrap();
         assert!(outcome.lines[0].contains("additive"), "{outcome:?}");
-        assert!(outcome.lines[0].contains("#000000"), "{outcome:?}");
+        assert!(outcome.lines[0].contains("#FFFFFF"), "{outcome:?}");
         assert!(engine.desk.programmer.is_empty());
     }
 
@@ -13867,6 +13877,7 @@ mod tests {
     fn dmx_merge_config_is_undoable_and_htp_reaches_the_frame() {
         let mut engine = engine();
         engine.execute("Fixture 1 At 50").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 0").unwrap();
         engine.execute("Dmx 1 Merge Htp").unwrap();
         let mut slots = [0u8; dmx::DMX_SLOTS];
         slots[0] = 200;

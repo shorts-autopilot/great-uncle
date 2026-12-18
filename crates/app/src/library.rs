@@ -364,6 +364,29 @@ mod tests {
             engine::FixtureTypeFile::from_file(&dir.join("generic-moving-spot.olft")).unwrap();
         for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
             assert_eq!(spot.home[name], 1.0);
+            let channel = spot.modes[0]
+                .channels
+                .iter()
+                .find(|channel| channel.attribute == name)
+                .unwrap();
+            assert_eq!(channel.default_raw, 255, "{name} defaults to full");
+        }
+        for file in [
+            "generic-rgb-par.olft",
+            "generic-rgbw-par.olft",
+            "generic-moving-wash.olft",
+        ] {
+            let loaded = engine::FixtureTypeFile::from_file(&dir.join(file)).unwrap();
+            for channel in &loaded.modes[0].channels {
+                if engine::fixture_type::is_additive_colour(&channel.attribute) {
+                    assert_eq!(channel.default_raw, 255, "{file} {}", channel.attribute);
+                    assert_eq!(
+                        loaded.home[&channel.attribute], 1.0,
+                        "{file} {}",
+                        channel.attribute
+                    );
+                }
+            }
         }
         let gobo = spot.modes[0]
             .channels

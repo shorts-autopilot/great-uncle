@@ -624,9 +624,13 @@ exact cone/floor pools, fixture-body hits, volumetric shafts and gobo
 projections. Colour is converted to linear once per snapshot, multiplied by
 dimmer, added, tone-mapped and encoded to sRGB, so white emits white, coloured
 beams keep their hue, overlapping beams brighten and dark gobo areas remove
-light. Focus drives logarithmic near/far distance and defocus blur; the generic
-moving spot has real Breakup, Dots, Star, Ring and Slit gobos, while old `Gobo
-1`…`Gobo 5` names get deterministic fallback patterns. Projection, near-plane
+light. Focus drives logarithmic near/far distance and defocus blur; the focused
+distance changes with surface distance and Zoom, and a gobo has a separate
+focal plane from the beam edge. The generic moving spot has real Breakup, Dots,
+Star, Ring and Slit gobos, while old `Gobo 1`…`Gobo 5` names get deterministic
+fallback patterns. The floor grid is thin, anti-aliased and low-contrast, and
+solid floor, grid and bodies render at full display resolution (capped only at
+3 000 000 pixels). Projection, near-plane
 clipping and beam economics stay pure Rust in `view3d.rs` with no egui or engine
 dependency, no GL call, no new dependency and no `unsafe`. Pan and tilt are
 physical degrees centred on the channel's midpoint, so a symmetric `-270..270`
@@ -634,8 +638,10 @@ profile and an imported `0..540` profile both read 0° at 50 %.
 
 The Fixture Sheet and the rig are built from one `Stage`, so a cue or effect
 cannot show one value in the sheet and another in the viewer. Built-in RGB,
-RGBW, moving wash and moving spot profiles home additive colour to white, so an
-unprogrammed bright fixture is visible instead of black. Profiles are `.olft`
+RGBW, moving wash and moving spot profiles default every additive colour
+channel to 100 % (255 raw, 1.0 home), so an unprogrammed bright fixture is
+visible instead of black; profile construction and legacy built-in upgrades do
+the same, while subtractive CMY stays at 0. Profiles are `.olft`
 v2 with optional `optics` and channel-set `gobo` fields; v1 loads with defaults
 and saves as v2. Show format v18 embeds those fields and upgrades untouched old
 built-in profiles on load; untouched old library files upgrade on start while
@@ -645,13 +651,17 @@ downgrading.
 
 Each viewer caches its projection, texture, solid scene and gobo blur levels;
 it re-renders only when the tile, camera or rig changes. Beams are restricted to
-projected bounds, coarse 8 × 8 blocks skip empty areas, off-screen and dark
-fixtures are skipped, and internal resolution and volume samples step down
-deterministically for large tiles or rigs — without silently dropping beams at
-the normal 64-beam limit. The ignored `measure_light_render_cost` benchmark
-recorded 100 ms at 64 fixtures, 87 ms at 500 and 148 ms at 4 096 on the
-development host (release, 960 × 675 logical tile); the 4 096-fixture case
-renders at 17 × 12 internal pixels with every beam still contributing. While a
+projected row spans, off-screen and dark fixtures are skipped, and floor, grid,
+bodies and normal-rig gobo pools stay at display resolution. Only very large
+rigs step their floor surface-light buffer and soft volumetric shaft buffer
+down deterministically (0.34/0.22/0.12 linear for surface light and
+0.28/0.22/0.13/0.09/0.06 for shafts) without dropping beams at the normal
+64-beam limit; body-surface light is computed up to 256 beams and larger rigs
+keep their solid body shading. Beam hulls, spans and row bands render in
+parallel with scoped standard-library threads. The ignored `measure_light_render_cost` benchmark
+records roughly 93 ms full / 64 ms light-only at 64 fixtures, 110–130 / 78 ms
+at 500 and 160–165 / 115–125 ms at 4 096 on the development host (release,
+960 × 675 display tile; times vary a few milliseconds between runs). While a
 viewer is open on a rig over 64 fixtures the desktop takes a rig-only snapshot
 every 50 ms, with the full snapshot still every 250 ms. Each further block of
 512 fixtures adds another 250 ms and 50 ms to those floors, because the rig read
