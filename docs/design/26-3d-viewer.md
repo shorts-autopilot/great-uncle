@@ -7,8 +7,11 @@ cameras. The light-rendering rebuild replaced the alpha-blended triangle
 painter with a depth-correct additive software renderer, added Focus and gobo
 optics, gave Focus distance and Zoom coupling with a separate gobo focal plane,
 made the floor grid thin and quiet at full display resolution, and made every
-additive colour channel default to 100 %. Visual display testing on a machine
-with a display is still required.
+additive colour channel default to 100 %. The beam pass now gives shafts and
+floor pools one exact soft outer support, integrates shafts with Gauss-Legendre
+depth samples, and uses conservative smooth hulls so wide and tilted beams have
+no polygon clipping or truncated floor edges. Visual display testing on a
+machine with a display is still required.
 
 ## Problem
 
@@ -183,18 +186,27 @@ crisp in egui; the image clips strictly to the pane rectangle.
    (20, 24, 31), and a short 0.24 m origin cross in (20, 31, 26).
 2. **Surface light.** For floor and body hits, the shared cone test supplies
    axial distance and normalized radius. Exact beam/floor and beam/body hits use
-   the same cone, beam-edge softness, gobo plane blur and gobo mask as the shaft.
+   the same cone, beam-edge softness, gobo plane blur and gobo mask as the shaft,
+   and the shaft integrates the identical soft support envelope
+   `radial <= 1 + radial_softness(axial)`.
    Floor pools and body-surface lighting stay at full display resolution up to
    256 lit beams. Above 256 beams, floor pools use a scaled surface-light buffer
    (0.34, 0.22 and 0.12 linear scale) added back with bilinear filtering, and
    fixture bodies keep their solid base shading without extra body-surface
    light.
-3. **Volumetric light.** View rays are intersected with the cone analytically,
-   clipped to the first solid hit and integrated additively along the ray. The
-   soft shaft buffer uses an adaptive scale: 1.0 up to 4 beams, 0.6 to 16, 0.28
-   to 64, 0.22 to 256, 0.13 to 1 024, 0.09 to 2 048 and 0.06 above that, with
-   3 / 2 / 1 depth samples for up to 4 / 16 / more beams. It is bilinearly
-   upsampled into the full-resolution surface and solid image.
+3. **Volumetric light.** View rays are tested analytically against the
+   conservative outer soft cone, then tightened to the exact support boundary
+   `radial <= 1 + radial_softness(axial)` with safeguarded Newton-bisection
+   inside a guaranteed outer-cone bracket; a probe grid and golden-section seed
+   search catch narrow or off-centre softness lobes. The chord is clipped to
+   the first solid hit and integrated with Gauss-Legendre quadrature: 6, 5, 3,
+   2 or 1 depth samples for up to 4, 16, 64, 256 or more beams. Shaft hulls are
+   only conservative screen bounds; their dense circumscribed rings contain the
+   smooth soft envelope, including the far floor crossing of the upper cone
+   edge for tilted beams. The soft shaft buffer uses an adaptive scale: 1.0 up
+   to 4 beams, 0.75 to 16, 0.32 to 64, 0.22 to 256, 0.13 to 1 024, 0.09 to 2 048
+   and 0.05 above that. It is bilinearly upsampled into the full-resolution
+   surface and solid image.
 4. **Gobos.** Procedural masks are cached by ID. Each mask stores 33 pre-blurred
    levels, from a crisp 256-pixel mask down to a soft 16-pixel level, built once
    from a cached nine-tap disk table. The blur ladder is fine enough that a
@@ -231,9 +243,13 @@ are global `OnceLock` caches.
 - Large images, volumes and surfaces render in dynamic row bands with scoped
   standard-library threads (at most 8) writing directly into preallocated
   buffers. Beam hulls, floor-pool spans and volume spans are also prepared in
-  parallel, with lower-polygon hulls only for rigs over 256 and 1 024 fixtures.
-  Unnormalised rays remove a square root per pixel, empty sky rows bypass tone
-  mapping, and small tiles or rigs use the same code single-threaded.
+  parallel. Hulls are conservative screen bounds only: 48, 24 or 12 circumscribed
+  ring samples with near-apex rings, extending to the far floor crossing of the
+  upper soft cone edge for tilted beams. Lower-polygon hulls are used only for
+  rigs over 256 and 1 024 fixtures; analytic ray support tests, not hull edges,
+  decide the smooth visible outline. Unnormalised rays remove a square root per
+  pixel, empty sky rows bypass tone mapping, and small tiles or rigs use the
+  same code single-threaded.
 - Existing world limits and snapshot cadence stay unchanged. The viewer reads
   the owned rig snapshot only; the engine lock is never held while painting.
 
@@ -243,12 +259,13 @@ at 960 × 675 display tile size, release average frame times were:
 
 | Fixtures | Output / light buffers | Full frame | Light-only (cached solid) |
 |---|---|---|---|
-| 64 | 960 × 675, volume 269 × 189 | ≈93 ms | ≈64 ms |
-| 500 | 960 × 675, surface 326 × 230, volume 125 × 88 | ≈110–130 ms | ≈78 ms |
-| 4 096 | 960 × 675, surface 115 × 81, volume 58 × 41 | ≈160–165 ms | ≈115–125 ms |
+| 16 | 960 × 675, volume 720 × 506 | ≈162 ms | ≈130 ms |
+| 64 | 960 × 675, volume 307 × 216 | ≈152 ms | ≈127 ms |
+| 500 | 960 × 675, surface 326 × 230, volume 125 × 88 | ≈175 ms | ≈144 ms |
+| 4 096 | 960 × 675, surface 115 × 81, volume 48 × 34 | ≈277 ms | ≈226 ms |
 
-The 64-fixture case renders every floor pool, body and solid at full display
-resolution while its soft shafts use a 269 × 189 buffer; the 500- and
+The 16- and 64-fixture cases render every floor pool, body and solid at full
+display resolution while their soft shafts use adaptive buffers; the 500- and
 4 096-fixture cases use adaptive light-buffer detail while still drawing crisp
 full-resolution solid floor, grid and bodies and rendering every beam. The
 benchmark is a repeatable measurement on one host, not a frame rate guarantee
@@ -275,7 +292,14 @@ snapshot cadence floors are unchanged.
   patterns.
 - **renderer pixels** — white beam is bright and neutral; coloured beam keeps
   its hue; overlapping beams add brightness; floor pool matches the cone
-  boundary pixel-for-pixel; gobo creates dark and light areas in pool and beam;
+  boundary pixel-for-pixel; the soft shaft halo and floor-pool halo both render
+  outside the hard cone and stay dark outside the soft support; dense outer-
+  envelope points stay inside every hull quality tier and its row spans; the
+  bracketed soft support matches a dense reference across vertical, tilted,
+  wide, narrow, near-camera and random beams; the floor-pool hull contains the
+  soft halo boundary for vertical and tilted beams in every quality tier; a
+  16-beam focused shaft edge stays sharper than its defocused edge; gobo
+  creates dark and light areas in pool and beam;
   focus distance changes sharpness and the gobo focus differs from the beam
   focus in pixels; a small focus change changes gobo blur continuously; the
   floor grid is thin and low-contrast; fixture bodies hide light behind them;
@@ -287,8 +311,8 @@ snapshot cadence floors are unchanged.
   tile; a press reaches the pane's own layer; projection stays tile-relative.
 - **camera and workspace** — all existing camera sign, pan, orbit, dolly,
   clip, workspace placement and resize tests stay green.
-- **performance** — ignored benchmark records frame times at 64, 500 and 4 096
-  fixtures.
+- **performance** — ignored benchmark records frame times at 16, 64, 500 and
+  4 096 fixtures.
 - **not tested here** — the window has not been opened on a display. Camera
   feel, final contrast, gobo readability and HDR appearance still need a
   real-display pass; this document does not claim the pixels were viewed.
@@ -315,9 +339,9 @@ snapshot cadence floors are unchanged.
 - **Very large rigs trade light-buffer sharpness for time.** At 4 096 fixtures
   the full-resolution solid floor, grid and bodies stay crisp and keep their
   base shading, while the floor surface-light and shaft buffers use coarse
-  adaptive scales, body-surface light is skipped and shafts use one sample; all
-  beams still contribute floor light and bounds are never silently dropped at
-  64 beams.
+  adaptive scales, body-surface light is skipped and shafts use one depth
+  sample; all beams still contribute floor light and bounds are never silently
+  dropped at 64 beams.
 - **All fixtures default to the origin.** A fresh rig is a stack until it is
   positioned; that is the requested default, not auto-placement.
 - **Software renderer on the UI thread.** Rendering is isolated in a cache and

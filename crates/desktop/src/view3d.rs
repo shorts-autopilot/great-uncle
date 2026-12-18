@@ -39,6 +39,8 @@ pub const BEAM_REACH: f64 = 30.0;
 /// Smallest edge softness, used as pixel anti-aliasing for a focused beam.
 /// Defocus grows on top of this with distance from the focus plane.
 pub const SHARP_EDGE_SOFTNESS: f64 = 0.02;
+/// Largest normalised edge softness and gobo blur after focus clamping.
+pub const MAX_SOFTNESS: f64 = 0.9;
 /// Beam angle where the zoom focus coupling is one.
 pub const FOCUS_REFERENCE_BEAM_DEGREES: f64 = 20.0;
 /// A narrow zoom extends the focus plane and a wide zoom pulls it closer.
@@ -506,14 +508,34 @@ impl BeamModel {
     /// Normalised radial softness at a distance. A sharp edge is 2% of the
     /// beam radius; a defocused edge widens toward the clamp.
     pub fn radial_softness(self, distance: f64) -> f64 {
-        (SHARP_EDGE_SOFTNESS + self.relative_defocus_at(distance, self.focus_distance))
-            .clamp(SHARP_EDGE_SOFTNESS, 0.9)
+        self.radial_softness_and_slope(distance).0
+    }
+
+    /// Radial edge softness and its derivative with respect to axial distance.
+    /// The renderer uses the same function to solve the exact soft support of
+    /// each shaft ray, so floor pools and shafts cannot diverge.
+    pub(crate) fn radial_softness_and_slope(self, distance: f64) -> (f64, f64) {
+        let distance = distance.max(0.05);
+        let focus = self.focus_distance.max(0.05);
+        let base = 4.0 * self.aperture_m / self.tan_half_angle.max(1e-4);
+        let denominator = distance + focus;
+        let raw = base * (distance - focus).abs() / denominator;
+        let softness = SHARP_EDGE_SOFTNESS + raw;
+        if softness >= MAX_SOFTNESS {
+            (MAX_SOFTNESS, 0.0)
+        } else if raw <= 0.0 {
+            (SHARP_EDGE_SOFTNESS, 0.0)
+        } else {
+            let sign = if distance >= focus { 1.0 } else { -1.0 };
+            let slope = sign * base * 2.0 * focus / (denominator * denominator);
+            (softness, slope)
+        }
     }
 
     /// Relative gobo blur at a distance, using the gobo focal plane.
     pub fn gobo_softness(self, distance: f64) -> f64 {
         self.relative_defocus_at(distance, self.gobo_focus_distance)
-            .clamp(0.0, 0.9)
+            .clamp(0.0, MAX_SOFTNESS)
     }
 
     /// Test a point against the cone. Returns axial distance, normalised

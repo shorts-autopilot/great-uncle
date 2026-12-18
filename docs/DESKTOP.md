@@ -64,7 +64,10 @@ texture belong to that window alone. A pure-Rust software renderer draws floor,
 thin quiet one-metre grid, origin marker, fixture bodies, additive volumetric
 beams, exact cone floor pools and gobo projections into one linear RGB image
 with a depth buffer, tone-maps it to sRGB and uploads one clipped egui texture
-per open viewer; crisp labels and markers are drawn on top by egui. White
+per open viewer; crisp labels and markers are drawn on top by egui. Shafts
+integrate the same radial softness envelope as the floor pools, using analytic
+soft support and Gauss-Legendre depth samples, and their conservative smooth
+hulls keep wide and tilted beams free of polygon clipping. White
 emits white, coloured beams keep their hue, overlapping beams brighten, and
 fixture bodies hide light behind them. Focus and gobo channels from the profile
 drive focus blur and projected patterns: the focused distance changes with
