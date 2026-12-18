@@ -82,7 +82,7 @@ buildable items from that review are designed and built:
 | [23 Windows serial backend](design/23-windows-serial.md) | **built, hardware-gated** — native COM link with 250000 8N2/57600 8N1 and break/MAB, ENTTEC over COM, registry COM discovery in `--probe`, Windows CI tests and a portable install script; no adapter timing measured |
 | [24 File management, backups and templates](design/24-file-management-backups-templates.md) | **built** — automatic ten-deep timestamped backups, `Files`, `Save As`, explicit `Backup`, companion-aware `Copy`/`Rename`/`Delete Show`, and show-only `Save`/`Load Template`; no format change, no active-path rebinding |
 | [25 Window workspace](design/25-window-workspace.md) | **built** — the headless workspace model (12 × 8 grid, placement, non-overlap, drag/resize rules, 19-window catalogue) and the command-only model are tested; the window opens on the bare canvas, the Add Window picker places any catalogue window at the clicked cell, and every kind renders its pane from the snapshot, including a Command Line prompt. Layout is session-only, no format change; visual/drag confirmation remains part of the display release gate |
-| [26 3D Viewer](design/26-3d-viewer.md) | **built** — fixture positions as show data with `Fixture 1 Position` and `Group 1 Position`, show v16; an ordinary 3D Viewer tile with a session-only camera (wheel dolly, left-drag orbit, right-drag pan) that paints the floor grid, fixture bodies, beams and tinted floor pools from the rendered levels; detail capped for large rigs and a 50 ms rig-only refresh; no rotation, MVR geometry, truss, pixel mapping or saved cameras |
+| [26 3D Viewer](design/26-3d-viewer.md) | **built** — fixture positions and profile optics as show data (`Fixture 1 Position`, `Group 1 Position`), show v18 and `.olft` v2; an ordinary 3D Viewer tile with a session-only camera (wheel dolly, left-drag orbit, right-drag pan) and a headless pure-Rust tile renderer: linear additive colour, depth-correct beams and exact cone floor pools, Focus blur and named gobos, white built-in colour homes, cached solid scene/gobo masks and stable low-resolution level of detail for large rigs; no rotation, MVR geometry, truss, external gobos, pixel mapping or saved cameras |
 | [27 Encoder Bar](design/27-encoder-bar.md) | **built** — an ordinary landscape tile with eight feature tabs over four encoder display boxes for the current selection; each active virtual wheel sends the existing `At <attribute> <percent>` command (1% per continuous step, one named set per discrete step), unused boxes stay greyed, and the sheet listing carries the base value and set data; no new command or format change |
 
 ## Why this order
@@ -175,6 +175,8 @@ for every older version. This is the schedule the designs assume.
 | show v15 | fixture `invert` | 18 (Patch window) |
 | show v16 | fixture `position` | 26 |
 | show v17 | preset pool key is `presets`; older files migrate on load | presets rename |
+| show v18 | embedded fixture optics and gobo patterns; untouched built-in colour profiles upgrade to white homes; `.olft` moves to v2 | 3D viewer light rendering |
+| `.olft` v2 | optional `optics` and channel-set `gobo` fields; v1 loads with defaults and saves as v2 | 3D viewer light rendering |
 | desk v1 | programmer, selection, world/filter, masters, run positions | 03 |
 
 The desk file is additive: later items add `#[serde(default)]` fields without a
@@ -186,7 +188,8 @@ safer than a migration for every addition. Item 22's `matricks` and
 `align_transition` fields are the latest additions.
 
 A version bump is a **reader** change: the old fields stay legible, the loader
-upgrades in memory, and saving writes the new version. `Show::load` grows a
+upgrades in memory, and saving writes the new version. Show v18 and `.olft` v2
+are one-way: older builds cannot read them, so make backups before downgrading. `Show::load` grows a
 companion `load_with_report` returning a `LoadReport { warnings, desk_seed }`
 so an upgrade can hand migrated values (a v4 programmer, a v6 grand-master
 position) to the desk without keeping dead fields in the current struct.

@@ -15,7 +15,9 @@ use crate::fixture_type::{AttributeDef, Channel, FixtureType, Mode};
 use crate::show::MAX_UNIVERSE_SIZE;
 
 pub const FIXTURE_TYPE_FORMAT: &str = "openlight-fixture-type";
-pub const FIXTURE_TYPE_VERSION: u32 = 1;
+/// Current profile file version. Version 1 files still load with defaults.
+pub const FIXTURE_TYPE_VERSION: u32 = 2;
+pub const READABLE_FIXTURE_TYPE_VERSIONS: &[u32] = &[1, 2];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,11 @@ pub struct FixtureTypeFile {
     pub modes: Vec<Mode>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub home: BTreeMap<String, f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::fixture_type::Optics::is_default"
+    )]
+    pub optics: crate::fixture_type::Optics,
 }
 
 impl FixtureTypeFile {
@@ -45,6 +52,7 @@ impl FixtureTypeFile {
             attributes: fixture_type.attributes.clone(),
             modes: fixture_type.modes.clone(),
             home: fixture_type.home.clone(),
+            optics: fixture_type.optics,
         }
     }
 
@@ -56,6 +64,7 @@ impl FixtureTypeFile {
             attributes: self.attributes,
             modes: self.modes,
             home: self.home,
+            optics: self.optics,
         }
     }
 
@@ -68,15 +77,18 @@ impl FixtureTypeFile {
     pub fn from_file(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path)
             .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
-        let file: Self = serde_json::from_str(&text)
+        let mut file: Self = serde_json::from_str(&text)
             .map_err(|error| format!("`{}` is not a fixture type file: {error}", path.display()))?;
         file.validate()?;
+        file.version = FIXTURE_TYPE_VERSION;
         Ok(file)
     }
 
     pub fn to_file(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
-        let text = serde_json::to_string_pretty(self)
+        let mut current = self.clone();
+        current.version = FIXTURE_TYPE_VERSION;
+        let text = serde_json::to_string_pretty(&current)
             .map_err(|error| format!("cannot encode fixture type: {error}"))?;
         fs::write(path, format!("{text}\n"))
             .map_err(|error| format!("cannot write `{}`: {error}", path.display()))
@@ -91,12 +103,13 @@ impl FixtureTypeFile {
                 self.format
             ));
         }
-        if self.version != FIXTURE_TYPE_VERSION {
+        if !READABLE_FIXTURE_TYPE_VERSIONS.contains(&self.version) {
             return Err(format!(
-                "version is {}, expected {FIXTURE_TYPE_VERSION}",
+                "version is {}, expected 1 or {FIXTURE_TYPE_VERSION}",
                 self.version
             ));
         }
+        self.optics.validate()?;
         if self.key().is_empty() {
             return Err("manufacturer and name are both empty".into());
         }
@@ -179,6 +192,21 @@ impl FixtureTypeFile {
                     if !function.physical_from.is_finite() || !function.physical_to.is_finite() {
                         return Err(format!("{function_field}: physical range is not finite"));
                     }
+                    if let Some(gobo) = &function.gobo {
+                        if !crate::fixture_type::is_gobo_pattern(gobo) {
+                            return Err(format!(
+                                "{function_field}.gobo `{gobo}` is not one of {}",
+                                crate::fixture_type::GOBO_PATTERNS.join(", ")
+                            ));
+                        }
+                        if !channel.attribute.eq_ignore_ascii_case("Gobo")
+                            && !channel.attribute.to_ascii_lowercase().starts_with("gobo")
+                        {
+                            return Err(format!(
+                                "{function_field}.gobo only applies to a Gobo channel"
+                            ));
+                        }
+                    }
                 }
             }
             if mode.footprint() > MAX_UNIVERSE_SIZE {
@@ -224,6 +252,7 @@ pub fn new_type(manufacturer: &str, name: &str) -> FixtureType {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to: 100.0,
+            gobo: None,
         }],
     };
     FixtureType {
@@ -236,6 +265,7 @@ pub fn new_type(manufacturer: &str, name: &str) -> FixtureType {
             channels: vec![channel],
         }],
         home: Default::default(),
+        optics: Default::default(),
     }
 }
 
@@ -281,6 +311,7 @@ pub fn channel_for(offset: u16, attribute: &str, name: &str) -> Channel {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to,
+            gobo: None,
         }],
     }
 }
@@ -308,6 +339,7 @@ mod tests {
                 ],
             }],
             home: BTreeMap::from([("ColorAdd_R".to_string(), 1.0)]),
+            optics: Default::default(),
         }
     }
 
@@ -380,5 +412,58 @@ mod tests {
         let mut file = sample();
         file.home.insert("coloradd_r".into(), 0.5);
         assert!(file.validate().unwrap_err().contains("defined twice"));
+    }
+
+    #[test]
+    fn version_one_loads_with_default_optics_and_saves_as_version_two() {
+        let mut file = sample();
+        file.version = 1;
+        file.optics = Default::default();
+        let path = temporary("v1");
+        fs::write(&path, serde_json::to_string(&file).unwrap()).unwrap();
+        let loaded = FixtureTypeFile::from_file(&path).unwrap();
+        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.optics, crate::fixture_type::Optics::default());
+        loaded.to_file(&path).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["version"], 2);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn invalid_optics_and_gobo_ids_are_rejected() {
+        for optics in [
+            crate::fixture_type::Optics {
+                focus_near_m: 0.0,
+                ..Default::default()
+            },
+            crate::fixture_type::Optics {
+                focus_far_m: 1.0,
+                ..Default::default()
+            },
+            crate::fixture_type::Optics {
+                aperture_m: f64::NAN,
+                ..Default::default()
+            },
+            crate::fixture_type::Optics {
+                default_focus: 1.5,
+                ..Default::default()
+            },
+        ] {
+            let mut file = sample();
+            file.optics = optics;
+            assert!(
+                file.validate().is_err(),
+                "invalid optics must fail: {optics:?}"
+            );
+        }
+        let mut file = sample();
+        file.modes[0].channels[0].functions[0].gobo = Some("spiral".into());
+        let error = file.validate().unwrap_err();
+        assert!(
+            error.contains("gobo") && error.contains("spiral"),
+            "{error}"
+        );
     }
 }

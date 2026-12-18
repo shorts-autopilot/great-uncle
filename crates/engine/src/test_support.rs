@@ -22,6 +22,7 @@ pub fn demo_fixture_type() -> FixtureType {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to: 100.0,
+            gobo: None,
         }],
     };
 
@@ -45,6 +46,7 @@ pub fn demo_fixture_type() -> FixtureType {
             ],
         }],
         home: Default::default(),
+        optics: Default::default(),
     }
 }
 
@@ -57,6 +59,7 @@ pub fn demo_moving_type() -> FixtureType {
         dmx_to,
         physical_from: from,
         physical_to: to,
+        gobo: None,
     };
     let attribute = |name: &str, feature: &str| AttributeDef {
         name: name.to_string(),
@@ -94,6 +97,7 @@ pub fn demo_moving_type() -> FixtureType {
             ],
         }],
         home: Default::default(),
+        optics: Default::default(),
     }
 }
 
@@ -153,6 +157,7 @@ pub fn demo_cmy_type() -> FixtureType {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to: 100.0,
+            gobo: None,
         }],
     };
 
@@ -181,6 +186,7 @@ pub fn demo_cmy_type() -> FixtureType {
             ],
         }],
         home: Default::default(),
+        optics: Default::default(),
     }
 }
 
@@ -210,6 +216,7 @@ pub fn demo_wheel_type() -> FixtureType {
         dmx_to,
         physical_from: from,
         physical_to: to,
+        gobo: None,
     };
 
     FixtureType {
@@ -256,6 +263,7 @@ pub fn demo_wheel_type() -> FixtureType {
             ],
         }],
         home: Default::default(),
+        optics: Default::default(),
     }
 }
 

@@ -14,6 +14,72 @@ use serde::{Deserialize, Serialize};
 
 /// Attribute name used by `At`/`Full`/`Off` intensity commands.
 pub const DIMMER: &str = "Dimmer";
+/// Built-in gobo pattern IDs accepted by profiles and the 3D Viewer.
+pub const GOBO_PATTERNS: &[&str] = &["breakup", "dots", "star", "ring", "slit"];
+
+pub fn is_gobo_pattern(id: &str) -> bool {
+    GOBO_PATTERNS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(id.trim()))
+}
+
+/// Physical optics used by the 3D Viewer. Defaults keep older profiles usable.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Optics {
+    /// Focus distance in metres at 0% Focus.
+    pub focus_near_m: f64,
+    /// Focus distance in metres at 100% Focus.
+    pub focus_far_m: f64,
+    /// Lens aperture radius in metres; controls how fast defocus softens edges.
+    pub aperture_m: f64,
+    /// Normalised focus used when a mode has a Focus channel with no scale.
+    pub default_focus: f64,
+}
+
+impl Default for Optics {
+    fn default() -> Self {
+        Self {
+            focus_near_m: 2.0,
+            focus_far_m: 30.0,
+            aperture_m: 0.08,
+            default_focus: 0.5,
+        }
+    }
+}
+
+impl Optics {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Distances are mapped logarithmically, so mid Focus is a useful stage
+    /// distance instead of the arithmetic middle of 2 m and 30 m.
+    pub fn focus_distance(&self, focus: f64) -> f64 {
+        let focus = focus.clamp(0.0, 1.0);
+        self.focus_near_m * (self.focus_far_m / self.focus_near_m).powf(focus)
+    }
+
+    /// Check every optical limit a renderer or profile file may rely on.
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.focus_near_m.is_finite()
+            || self.focus_near_m <= 0.0
+            || !self.focus_far_m.is_finite()
+            || self.focus_far_m < self.focus_near_m
+        {
+            return Err(
+                "optics focus distances must be finite and positive, with far >= near".into(),
+            );
+        }
+        if !self.aperture_m.is_finite() || self.aperture_m <= 0.0 {
+            return Err("optics.aperture_m must be finite and positive".into());
+        }
+        if !self.default_focus.is_finite() || !(0.0..=1.0).contains(&self.default_focus) {
+            return Err("optics.default_focus must be 0..=1".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +96,9 @@ pub struct FixtureType {
     /// overrides; this is the fallback before the channel default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub home: BTreeMap<String, f64>,
+    /// Lens optics for the 3D Viewer; defaults preserve old profiles.
+    #[serde(default, skip_serializing_if = "Optics::is_default")]
+    pub optics: Optics,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +144,9 @@ pub struct ChannelFunction {
     pub dmx_to: u8,
     pub physical_from: f64,
     pub physical_to: f64,
+    /// Gobo pattern ID when this function is a gobo set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gobo: Option<String>,
 }
 
 /// Split a library key into its manufacturer and model parts. The first word
@@ -126,6 +198,113 @@ impl FixtureType {
             _ => name.to_string(),
         }
     }
+
+    /// Deterministic FNV-1a fingerprint of the canonical JSON form. Used only
+    /// to recognise the exact legacy built-ins embedded in older shows.
+    fn legacy_fingerprint(&self) -> u64 {
+        let Ok(text) = serde_json::to_string(self) else {
+            return 0;
+        };
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in text.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    /// Upgrade an untouched built-in Generic profile embedded in an older show.
+    /// Edited profiles keep their data because the full legacy fingerprint no
+    /// longer matches.
+    pub fn upgrade_legacy_builtin(&mut self) -> bool {
+        let key = self.key().to_ascii_lowercase();
+        let expected = match key.as_str() {
+            "generic rgb par" => 0x9ec3_574a_da02_3656,
+            "generic rgbw par" => 0x258c_ae88_18f7_24b3,
+            "generic moving wash" => 0x3470_e857_5b63_139a,
+            "generic moving spot" => 0xed29_d61a_8e0b_47f4,
+            _ => return false,
+        };
+        if self.legacy_fingerprint() != expected {
+            return false;
+        }
+        match key.as_str() {
+            "generic rgb par" => {
+                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
+                    self.home.insert(name.to_string(), 1.0);
+                }
+                true
+            }
+            "generic rgbw par" => {
+                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B", "ColorAdd_W"] {
+                    self.home.insert(name.to_string(), 1.0);
+                }
+                true
+            }
+            "generic moving wash" => {
+                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B", "ColorAdd_W"] {
+                    self.home.insert(name.to_string(), 1.0);
+                }
+                self.home.entry("Focus".to_string()).or_insert(0.5);
+                self.optics = Optics {
+                    focus_near_m: 1.5,
+                    focus_far_m: 30.0,
+                    aperture_m: 0.10,
+                    default_focus: 0.5,
+                };
+                true
+            }
+            "generic moving spot" => {
+                for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
+                    self.home.insert(name.to_string(), 1.0);
+                }
+                self.home.entry("Focus".to_string()).or_insert(0.5);
+                self.optics = Optics {
+                    focus_near_m: 2.0,
+                    focus_far_m: 35.0,
+                    aperture_m: 0.06,
+                    default_focus: 0.5,
+                };
+                for mode in &mut self.modes {
+                    for channel in &mut mode.channels {
+                        if !channel.attribute.eq_ignore_ascii_case("Gobo") {
+                            continue;
+                        }
+                        for function in &mut channel.functions {
+                            if function.gobo.is_some() {
+                                continue;
+                            }
+                            function.gobo = gobo_from_name(&function.name);
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Deterministic fallback for old generic Gobo set names.
+pub fn gobo_from_name(name: &str) -> Option<String> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "open" || lower == "no gobo" {
+        return None;
+    }
+    for pattern in GOBO_PATTERNS {
+        if lower.contains(pattern) {
+            return Some((*pattern).to_string());
+        }
+    }
+    if let Some(number) = lower
+        .strip_prefix("gobo")
+        .and_then(|rest| rest.trim().parse::<usize>().ok())
+    {
+        if number >= 1 {
+            return Some(GOBO_PATTERNS[(number - 1) % GOBO_PATTERNS.len()].to_string());
+        }
+    }
+    None
 }
 
 impl Mode {
@@ -154,6 +333,7 @@ impl Default for ChannelFunction {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to: 1.0,
+            gobo: None,
         }
     }
 }
@@ -449,6 +629,7 @@ mod tests {
             dmx_to,
             physical_from: from,
             physical_to: to,
+            gobo: None,
         }
     }
 
@@ -643,6 +824,20 @@ mod tests {
                 "set {index} lands in its band, got {raw}"
             );
         }
+    }
+
+    #[test]
+    fn gobo_names_map_to_patterns_and_focus_is_monotonic() {
+        assert_eq!(gobo_from_name("Breakup").as_deref(), Some("breakup"));
+        assert_eq!(gobo_from_name("Gobo 4 - Star").as_deref(), Some("star"));
+        assert_eq!(gobo_from_name("Open"), None);
+        let optics = Optics::default();
+        let near = optics.focus_distance(0.0);
+        let middle = optics.focus_distance(0.5);
+        let far = optics.focus_distance(1.0);
+        assert!(near < middle && middle < far);
+        assert!((near - optics.focus_near_m).abs() < 1e-9);
+        assert!((far - optics.focus_far_m).abs() < 1e-9);
     }
 
     #[test]

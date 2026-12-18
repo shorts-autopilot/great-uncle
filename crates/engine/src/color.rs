@@ -20,6 +20,26 @@ pub const MIN_KELVIN: u16 = 1000;
 /// Highest accepted blackbody temperature, in kelvin.
 pub const MAX_KELVIN: u16 = 40000;
 
+/// Convert one sRGB component (0..=1) to linear light.
+pub fn srgb_to_linear(component: f64) -> f64 {
+    let component = component.clamp(0.0, 1.0);
+    if component <= 0.04045 {
+        component / 12.92
+    } else {
+        ((component + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Convert one linear-light component to sRGB (0..=1).
+pub fn linear_to_srgb(component: f64) -> f64 {
+    let component = component.clamp(0.0, 1.0);
+    if component <= 0.003_130_8 {
+        component * 12.92
+    } else {
+        1.055 * component.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 /// An sRGB colour with components in `0..=1`.
 ///
 /// This is the space DMX RGB levels already mean on a desk and the space
@@ -55,6 +75,24 @@ impl Rgb {
             (self.g * 255.0).round().clamp(0.0, 255.0) as u8,
             (self.b * 255.0).round().clamp(0.0, 255.0) as u8,
         ]
+    }
+
+    /// Convert this sRGB colour to linear-light RGB for additive rendering.
+    pub fn to_linear(self) -> [f64; 3] {
+        [
+            srgb_to_linear(self.r),
+            srgb_to_linear(self.g),
+            srgb_to_linear(self.b),
+        ]
+    }
+
+    /// Build an sRGB colour from linear-light RGB, clamping the result.
+    pub fn from_linear(linear: [f64; 3]) -> Self {
+        Self::new(
+            linear_to_srgb(linear[0]),
+            linear_to_srgb(linear[1]),
+            linear_to_srgb(linear[2]),
+        )
     }
 
     pub fn hex(self) -> String {
@@ -638,6 +676,7 @@ mod tests {
             dmx_to,
             physical_from: from,
             physical_to: to,
+            gobo: None,
         }
     }
 
@@ -1011,6 +1050,21 @@ mod tests {
             ColorSpec::Hsb(30.0, 100.0, 50.0).resolve().unwrap().bytes(),
             [128, 64, 0]
         );
+    }
+
+    #[test]
+    fn linear_round_trip_keeps_channels_and_maps_white() {
+        let white = Rgb::new(1.0, 1.0, 1.0);
+        let linear = white.to_linear();
+        assert!(linear[0] > 0.99 && (linear[0] - linear[1]).abs() < 1e-12);
+        let back = Rgb::from_linear(linear);
+        assert!((back.r - 1.0).abs() < 1e-9);
+        let mid = Rgb::new(0.5, 0.25, 0.75).to_linear();
+        assert!(mid[0] < 0.5 && mid[1] < 0.1);
+        let round = Rgb::from_linear(mid);
+        assert!((round.r - 0.5).abs() < 1e-9);
+        assert!((round.g - 0.25).abs() < 1e-9);
+        assert!((round.b - 0.75).abs() < 1e-9);
     }
 
     #[test]

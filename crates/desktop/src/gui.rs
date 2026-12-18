@@ -118,6 +118,8 @@ struct Desktop {
     /// One camera per open 3D Viewer. Session state, like the layout: it is
     /// never saved and never sent to the engine.
     cameras: BTreeMap<WindowId, Camera>,
+    /// One cached stage texture per open 3D Viewer.
+    viewer_renders: BTreeMap<WindowId, view3d::ViewerRenderCache>,
     /// Active tab and wheel gesture state per open Encoder Bar. Session state,
     /// like the cameras: never saved and never sent to the engine.
     encoders: BTreeMap<WindowId, EncoderBarState>,
@@ -160,6 +162,7 @@ impl Desktop {
             timecode_at: "00:00:00:00".into(),
             timecode_event: String::new(),
             cameras: BTreeMap::new(),
+            viewer_renders: BTreeMap::new(),
             encoders: BTreeMap::new(),
             focus_command: false,
             show_add_picker: false,
@@ -409,6 +412,7 @@ impl Desktop {
         if close {
             self.model.remove_window(window.id);
             self.cameras.remove(&window.id);
+            self.viewer_renders.remove(&window.id);
             self.encoders.remove(&window.id);
             if self.drag.is_some_and(|drag| drag.id == window.id) {
                 self.drag = None;

@@ -243,8 +243,17 @@ pub struct RigFixture {
     pub dimmer: f64,
     /// Rendered sRGB colour; neutral grey when the mode has no colour system.
     pub color: Rgb,
+    /// The same colour converted once to linear light for additive rendering.
+    pub color_linear: [f64; 3],
     /// Full beam angle in degrees: zoom or beam angle, else 20.
     pub beam_degrees: f64,
+    /// Normalised 0..=1 focus when the mode has a Focus channel. `None`
+    /// means the beam stays sharp at its surface hit.
+    pub focus: Option<f64>,
+    /// Active gobo pattern ID, or `None` for an open gate.
+    pub gobo: Option<String>,
+    /// Lens optics from the fixture type.
+    pub optics: crate::fixture_type::Optics,
     /// Why the fixture's mode could not be read, if it could not.
     pub error: Option<String>,
 }
@@ -510,6 +519,7 @@ mod tests {
             dmx_to,
             physical_from: from,
             physical_to: to,
+            gobo: None,
         }
     }
 

@@ -59,20 +59,26 @@ rig read itself grows with the fixture count; a 4 096-fixture rig refreshes its
 beams every 400 ms and takes a full snapshot every 2 s.
 
 The 3D Viewer is a normal tile: title bar, close button, title-bar drag and
-corner resize behave like every other window, and its camera belongs to that
-window alone. Its body is a dark stage with a one-metre grid, an origin marker,
-a marker at every fixture position (a full body for the nearest 128) with a
-number on the nearest ones, and translucent beams with elliptical floor pools
-tinted by the fixture's rendered colour and scaled by its dimmer. The stage is
-projected into the window's own body, so a small tile shows the same picture
-as a large one, scaled and centred on the tile. The wheel dollies along the
-line of sight, a left drag turns the camera in place and a right drag pans it
-so the content follows the pointer. Positions
-are show data (`Fixture 1 Position 2 0 -3`); cameras are session UI state and
-are never saved, journaled or sent as a command. Beam, body and label detail is
-capped for large rigs — the 64 nearest beams and labels, the 128 nearest bodies
-— and the painter draws back to front without a depth buffer, so overlapping
-translucent beams can sort imperfectly.
+corner resize behave like every other window, and its camera and rendered
+texture belong to that window alone. A pure-Rust software renderer draws floor,
+one-metre grid, origin marker, fixture bodies, additive volumetric beams,
+exact cone floor pools and gobo projections into one linear RGB image with a
+depth buffer, tone-maps it to sRGB and uploads one clipped egui texture per
+open viewer; crisp labels and markers are drawn on top by egui. White emits
+white, coloured beams keep their hue, overlapping beams brighten, and fixture
+bodies hide light behind them. Focus and gobo channels from the profile drive
+focus blur and projected patterns; generated spot profiles have Breakup, Dots,
+Star, Ring and Slit gobos. The stage is projected into the window's own body,
+so a small tile shows the same picture as a large one, scaled and centred on
+the tile. The wheel dollies along the line of sight, a left drag turns the
+camera in place and a right drag pans it so the content follows the pointer.
+Positions and profile optics are show data (`Fixture 1 Position 2 0 -3`);
+cameras and textures are session UI state and are never saved, journaled or
+sent as a command. Each beam is restricted to its projected bounds, off-screen
+and dark fixtures are skipped, and internal resolution steps down deterministically
+for large tiles and rigs without silently dropping beams at the normal 64-beam
+limit; gobo blur levels and the solid scene are cached, and the texture only
+re-renders when the tile, camera or rig changes.
 
 The Fixture Sheet is read-only and reads each parameter in the attribute's own
 terms: pan and tilt in degrees with 0° in the middle, intensities in percent,
@@ -117,12 +123,18 @@ form with type, mode, footprint, name, quantity, FID, IDType, CID and patch plus
 the desk keypad; **Please** patches the fixtures, so they appear in the table.
 On a fresh installation the desktop writes a small built-in set of generic
 profiles into the library — Dimmer, RGB PAR, RGBW PAR, moving wash and moving
-spot — so there is always something to patch. The moving spot is a 12-channel
-RGB unit by default and keeps the old 10-channel colour-wheel mode, so shows
-patched before the change still load. An untouched copy of the old built-in is
-upgraded on the next start, while an edited or imported profile under the same
-name wins. A show that already embeds the old type keeps working; new fixtures
-patched from the upgraded library use RGB.
+spot — so there is always something to patch. Built-in additive colour channels
+home to white, so unprogrammed RGB, RGBW, wash and spot fixtures are visible
+instead of black; an operator can still program black. The moving spot is a
+12-channel RGB unit by default with Focus optics and five real named gobos
+(Breakup, Dots, Star, Ring, Slit) and keeps the old 10-channel colour-wheel
+mode, so shows patched before the change still load. Profiles are `.olft` v2
+with optional Focus optics and gobo IDs; v1 files load with defaults and save as
+v2. An untouched copy of an old built-in is upgraded on the next start, while
+an edited or imported profile under the same name wins. A show that already
+embeds the old type keeps working; new fixtures patched from the upgraded
+library use RGB. Shows are format v18; show v18 and `.olft` v2 are one-way, so
+make backups before downgrading.
 
 ```bash
 cargo run -p openlight-desktop --features gui

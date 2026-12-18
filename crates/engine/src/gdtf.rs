@@ -182,6 +182,7 @@ fn parse_fixture_type(
         attributes,
         modes,
         home: Default::default(),
+        optics: Default::default(),
     })
 }
 
@@ -351,6 +352,7 @@ fn parse_functions(
         fine_delta = 0;
     }
 
+    let is_gobo_channel = attribute_name.to_ascii_lowercase().starts_with("gobo");
     let mut functions = Vec::new();
     for (index, raw) in raw_functions.iter().enumerate() {
         let dmx_from = raw.from.1;
@@ -374,6 +376,9 @@ fn parse_functions(
             dmx_to,
             physical_from: raw.physical_from,
             physical_to: raw.physical_to,
+            gobo: is_gobo_channel
+                .then(|| crate::fixture_type::gobo_from_name(&raw.name))
+                .flatten(),
         });
     }
 
@@ -515,6 +520,32 @@ pub(crate) mod tests {
         assert_eq!(functions.len(), 2);
         assert_eq!((functions[0].dmx_from, functions[0].dmx_to), (0, 127));
         assert_eq!((functions[1].dmx_from, functions[1].dmx_to), (128, 255));
+    }
+
+    #[test]
+    fn gobo_channels_import_named_patterns() {
+        let xml = r#"<GDTF><FixtureType Name="Spot" Manufacturer="OL">
+          <DMXModes><DMXMode Name="M"><DMXChannels>
+            <DMXChannel Offset="1"><LogicalChannel Attribute="Gobo">
+              <ChannelFunction Name="Open" DMXFrom="0/0" DMXTo="0/15" PhysicalFrom="0" PhysicalTo="15"/>
+              <ChannelFunction Name="Breakup" DMXFrom="0/16" DMXTo="0/63" PhysicalFrom="16" PhysicalTo="63"/>
+              <ChannelFunction Name="Gobo 3" DMXFrom="0/64" DMXTo="0/127" PhysicalFrom="64" PhysicalTo="127"/>
+              <ChannelFunction Name="Rotate CW" DMXFrom="0/128" DMXTo="0/255" PhysicalFrom="128" PhysicalTo="255"/>
+            </LogicalChannel></DMXChannel>
+            <DMXChannel Offset="2"><LogicalChannel Attribute="ColorWheel">
+              <ChannelFunction Name="Gobo 1" DMXFrom="0/0" DMXTo="0/255" PhysicalFrom="0" PhysicalTo="255"/>
+            </LogicalChannel></DMXChannel>
+          </DMXChannels></DMXMode></DMXModes>
+        </FixtureType></GDTF>"#;
+        let report = parse_description(xml).unwrap();
+        let mode = &report.types[0].modes[0];
+        let gobo = &mode.channel_for("Gobo").unwrap().functions;
+        assert_eq!(gobo[0].gobo, None);
+        assert_eq!(gobo[1].gobo.as_deref(), Some("breakup"));
+        assert_eq!(gobo[2].gobo.as_deref(), Some("star"));
+        assert_eq!(gobo[3].gobo, None);
+        let colour = &mode.channel_for("ColorWheel").unwrap().functions;
+        assert_eq!(colour[0].gobo, None, "only gobo channels are tagged");
     }
 
     #[test]

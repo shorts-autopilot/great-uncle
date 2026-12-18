@@ -703,7 +703,7 @@ mod tests {
             EncoderTab::Gobo,
         );
         let gobo = gobo[0].as_ref().unwrap();
-        assert_eq!(gobo.value, "Gobo 1");
+        assert_eq!(gobo.value, "Breakup");
         assert_eq!(gobo.current_set, Some(1));
     }
 }

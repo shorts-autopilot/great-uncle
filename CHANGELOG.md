@@ -8,6 +8,32 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- **3D Viewer light-rendering rebuild.** The viewer now renders one clipped,
+  depth-correct, additive linear-light image per open tile in pure Rust
+  `view3d/light.rs` (no new dependency, GL call or `unsafe`), then tone-maps and
+  encodes to sRGB and uploads one egui texture; crisp labels and markers stay in
+  egui. White emits neutral white, coloured beams keep their hue, overlapping
+  beams add brightness, fixture bodies hide light behind them, floor pools use
+  the exact shared cone edge rays, and volumetric shafts, floor images and gobo
+  projections use the same Focus blur and mask. Profiles gain optional Focus
+  optics (`focus_near_m`, `focus_far_m`, `aperture_m`, `default_focus`) and
+  named gobo pattern IDs; `.olft` is now v2 and still reads v1 with defaults.
+  Built-in RGB, RGBW, moving wash and moving spot profiles home additive colour
+  to white so unprogrammed fixtures are not black, and the generic moving spot
+  gains five named gobos — Breakup, Dots, Star, Ring and Slit — with Focus
+  optics; old `Gobo 1`…`Gobo 5` names keep deterministic fallback patterns.
+  Show format v18 embeds these fields, upgrades untouched embedded built-ins on
+  load and upgrades untouched legacy library files while keeping edited or
+  imported profiles. **Show v18 and `.olft` v2 are one-way: keep a backup before
+  upgrading or downgrading.** The solid scene, projection, gobo blur levels
+  and viewer textures are cached; beams are restricted to projected bounds,
+  empty coarse blocks are skipped, and internal resolution and volume samples
+  step down deterministically for large rigs without dropping beams at the
+  normal 64-beam limit. Headless pixel tests cover colour, overlap, cone-boundary
+  pools, gobos, focus, depth order and small tiles; the ignored
+  `measure_light_render_cost` benchmark records 100 ms at 64 fixtures, 87 ms at
+  500 and 148 ms at 4 096 on the development host. Visual display testing is
+  still required on a machine with a display.
 - An Encoder Bar window: a landscape tile (default 8 × 3 cells, minimum
   4 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
   Control and Shapers — above four encoder display boxes. Each tab fills the
@@ -30,16 +56,14 @@ All notable changes to OpenLight are recorded here. The format follows
   sight, a left drag orbits in place, a right drag pans so the content follows
   the pointer, and each window owns a session-only camera that is never saved
   or journaled. It paints a dark floor with a one-metre grid, an origin marker,
-  a marker at every fixture position (a full body for the nearest 128) with a
-  number on the nearest ones, and translucent beams with elliptical floor pools
-  tinted by the rendered colour and scaled by dimmer, using the painter's
-  algorithm only — no GL work, no depth buffer, no new dependency.
-  Beam, body and label detail is capped for large rigs, and while a viewer is
-  open on a rig over 64 fixtures the desktop refreshes only the rig every
-  50 ms, stretching that floor for very large patches. Show format v16 adds the
-  per-fixture `position`; the origin is omitted from the file, a v15 show loads
-  at the origin, and v16 is one-way — keep a backup before opening a v16 show
-  in an older build.
+  fixture bodies and markers at every fixture position with numbers on the
+  nearest ones; the light renderer, Focus/gobo profiles, white built-in homes
+  and current v18 / `.olft` v2 formats are described in the rebuild entry
+  above. While a viewer is open on a rig over 64 fixtures the desktop refreshes
+  only the rig every 50 ms, stretching that floor for very large patches.
+  Show format v16 introduced the per-fixture `position`; the origin is omitted
+  from the file and a v15 show loads at the origin. **Show v18 and `.olft` v2
+  are one-way — keep a backup before opening them in an older build.**
 - The Patch window now follows the desk: a fixture table with FID, name, type,
   mode, address and the four Pan/Tilt DMX and encoder invert boxes. Right-click
   an address to edit it; each box runs `Fixture n Invert Pan|Tilt Dmx|Encoder

@@ -6,6 +6,8 @@
 //! pure and headless: it knows nothing about egui or the engine, so projection,
 //! camera gestures and beam intersections can be tested without a display.
 
+pub mod light;
+
 use std::ops::{Add, Mul, Sub};
 
 /// Camera field of view, full vertical angle.
@@ -34,6 +36,9 @@ pub const MAX_PITCH_DEGREES: f64 = 89.0;
 pub const FLOOR_Z: f64 = 0.0;
 /// A beam with no floor to land on stops here, so it still reads as a cone.
 pub const BEAM_REACH: f64 = 30.0;
+/// Smallest edge softness, used as pixel anti-aliasing for a focused beam.
+/// Defocus grows on top of this with distance from the focus plane.
+pub const SHARP_EDGE_SOFTNESS: f64 = 0.02;
 
 /// A point or direction in stage space.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -350,97 +355,175 @@ pub fn beam_direction(pan_degrees: f64, tilt_degrees: f64) -> Vec3 {
     Vec3::new(horizontal * pan.sin(), horizontal * pan.cos(), -tilt.cos())
 }
 
-/// A beam's direction, length and floor footprint.
+/// Lens limits used by the shared beam model.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BeamGeometry {
-    pub direction: Vec3,
-    pub length: f64,
-    /// Where the cone's centre would meet z = 0, if it points downward.
-    pub floor_center: Option<Vec3>,
-    /// Radius of the cone at its end, in metres.
-    pub radius: f64,
+pub struct BeamOptics {
+    pub focus_near_m: f64,
+    pub focus_far_m: f64,
+    pub aperture_m: f64,
 }
 
-impl BeamGeometry {
-    /// The ring at the end of the cone, in stage space.
-    pub fn ring(self, apex: Vec3, segments: usize) -> Vec<Vec3> {
-        ring_points(
-            apex + self.direction * self.length,
-            self.direction,
-            self.radius,
-            segments,
-        )
-    }
-
-    /// The pool on the floor. A beam that lands at a shallow angle spreads
-    /// into an ellipse, longer along the beam than across it.
-    pub fn floor_pool(self, segments: usize) -> Option<Vec<Vec3>> {
-        let center = self.floor_center?;
-        let horizontal = self.direction.horizontal().normalized().unwrap_or(Vec3::X);
-        let side = Vec3::Z.cross(horizontal);
-        let incidence = (-self.direction.z).clamp(0.2, 1.0);
-        let mut points = Vec::with_capacity(segments.max(3));
-        for index in 0..segments.max(3) {
-            let angle = std::f64::consts::TAU * index as f64 / segments.max(3) as f64;
-            let along = angle.cos() * self.radius / incidence;
-            let across = angle.sin() * self.radius;
-            points.push(center + horizontal * along + side * across);
+impl Default for BeamOptics {
+    fn default() -> Self {
+        Self {
+            focus_near_m: 2.0,
+            focus_far_m: 30.0,
+            aperture_m: 0.08,
         }
-        Some(points)
     }
 }
 
-/// Build the beam for one fixture. A fixture on or below the floor casts no
-/// beam; an upward beam ends at [`BEAM_REACH`] with no floor pool.
-pub fn beam_geometry(
+impl BeamOptics {
+    pub fn focus_distance(self, focus: f64) -> f64 {
+        let focus = focus.clamp(0.0, 1.0);
+        self.focus_near_m * (self.focus_far_m / self.focus_near_m).powf(focus)
+    }
+}
+
+/// One beam model shared by the volumetric light, the floor image and tests.
+/// Every boundary point comes from an edge ray of this cone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeamModel {
+    pub apex: Vec3,
+    pub direction: Vec3,
+    pub tangent: Vec3,
+    pub bitangent: Vec3,
+    pub half_angle: f64,
+    pub tan_half_angle: f64,
+    /// Where the cone axis meets z = 0, within the reach limit.
+    pub floor_hit: Option<Vec3>,
+    pub focus_distance: f64,
+    pub aperture_m: f64,
+}
+
+impl BeamModel {
+    /// Unit direction of one cone edge ray.
+    pub fn edge_direction(self, angle: f64) -> Vec3 {
+        let (sin_a, cos_a) = angle.sin_cos();
+        let half = self.half_angle;
+        (self.direction * half.cos() + (self.tangent * cos_a + self.bitangent * sin_a) * half.sin())
+            .normalized()
+            .unwrap_or(self.direction)
+    }
+
+    /// Where one edge ray meets the floor, if it reaches it within the limit.
+    pub fn edge_floor_hit(self, angle: f64) -> Option<Vec3> {
+        if self.apex.z <= 0.0 {
+            return None;
+        }
+        let ray = self.edge_direction(angle);
+        if ray.z >= -1e-6 {
+            return None;
+        }
+        let distance = self.apex.z / -ray.z;
+        if (0.0..=BEAM_REACH).contains(&distance) {
+            Some(self.apex + ray * distance)
+        } else {
+            None
+        }
+    }
+
+    /// The floor footprint boundary. It is the conic section made by the same
+    /// edge rays that bound the cone, not a separately chosen ellipse.
+    pub fn floor_footprint(self, segments: usize) -> Vec<Vec3> {
+        let segments = segments.max(3);
+        (0..segments)
+            .filter_map(|index| {
+                self.edge_floor_hit(std::f64::consts::TAU * index as f64 / segments as f64)
+            })
+            .collect()
+    }
+
+    /// How far the beam runs along its axis before the floor or the reach cap.
+    pub fn end_distance(self) -> f64 {
+        self.floor_hit
+            .map(|hit| (hit - self.apex).length())
+            .filter(|distance| *distance <= BEAM_REACH)
+            .unwrap_or(BEAM_REACH)
+    }
+
+    /// Blur radius in metres at a given distance from the lens. It is zero at
+    /// the focus plane and grows as the point moves away from it.
+    pub fn defocus_metres(self, distance: f64) -> f64 {
+        let distance = distance.max(0.05);
+        let delta = (distance - self.focus_distance).abs();
+        (4.0 * self.aperture_m * delta / self.focus_distance.max(0.5))
+            .min(distance * self.tan_half_angle * 0.9)
+    }
+
+    /// Normalised radial softness at a distance. A sharp edge is 2% of the
+    /// beam radius; a defocused edge widens toward the clamp.
+    pub fn radial_softness(self, distance: f64) -> f64 {
+        let radius = (distance * self.tan_half_angle).max(0.05);
+        (SHARP_EDGE_SOFTNESS + self.defocus_metres(distance) / radius)
+            .clamp(SHARP_EDGE_SOFTNESS, 0.9)
+    }
+
+    /// Test a point against the cone. Returns axial distance, normalised
+    /// radius (0 on the axis, 1 at the geometric edge) and Euclidean distance.
+    pub fn cone_coordinates(self, point: Vec3) -> Option<(f64, f64, f64)> {
+        let offset = point - self.apex;
+        let axial = offset.dot(self.direction);
+        if !axial.is_finite() || axial <= 0.0 || axial > BEAM_REACH {
+            return None;
+        }
+        let perpendicular = offset - self.direction * axial;
+        let radius = axial * self.tan_half_angle;
+        if !radius.is_finite() || radius <= 1e-9 {
+            return Some((axial, 0.0, axial));
+        }
+        Some((axial, perpendicular.length() / radius, axial))
+    }
+}
+
+/// Build one beam model for a fixture. A fixture on or below the floor casts
+/// no beam. Without a Focus channel the beam is sharp at its surface hit.
+pub fn beam_model(
     position: Vec3,
     pan_degrees: f64,
     tilt_degrees: f64,
     beam_degrees: f64,
-) -> Option<BeamGeometry> {
+    focus: Option<f64>,
+    optics: BeamOptics,
+) -> Option<BeamModel> {
     if !position.z.is_finite() || position.z <= 0.0 {
         return None;
     }
     let direction = beam_direction(pan_degrees, tilt_degrees).normalized()?;
-    let length = if direction.z < -1e-6 {
-        (position.z / -direction.z).min(BEAM_REACH)
-    } else {
-        BEAM_REACH
-    };
-    if !length.is_finite() || length <= 0.0 {
-        return None;
+    let mut tangent = direction.cross(Vec3::Z);
+    if tangent.length() < 1e-6 {
+        tangent = direction.cross(Vec3::X);
     }
-    let floor_center = (direction.z < -1e-6)
-        .then(|| position + direction * (position.z / -direction.z))
-        .filter(|center| center.z.abs() < 1e-6 && (position.z / -direction.z) <= BEAM_REACH);
+    let tangent = tangent.normalized().unwrap_or(Vec3::X);
+    let bitangent = direction.cross(tangent).normalized().unwrap_or(Vec3::X);
     let half_angle = (beam_degrees.clamp(1.0, 179.0) / 2.0)
         .to_radians()
         .clamp(0.5_f64.to_radians(), 60.0_f64.to_radians());
-    Some(BeamGeometry {
+    let floor_hit = if direction.z < -1e-6 {
+        let distance = position.z / -direction.z;
+        (distance.is_finite() && distance > 0.0 && distance <= BEAM_REACH)
+            .then_some(position + direction * distance)
+    } else {
+        None
+    };
+    let surface_distance = floor_hit
+        .map(|hit| (hit - position).length())
+        .filter(|distance| *distance <= BEAM_REACH)
+        .unwrap_or(BEAM_REACH);
+    let focus_distance = focus
+        .map(|level| optics.focus_distance(level))
+        .unwrap_or(surface_distance);
+    Some(BeamModel {
+        apex: position,
         direction,
-        length,
-        floor_center,
-        radius: length * half_angle.tan(),
+        tangent,
+        bitangent,
+        half_angle,
+        tan_half_angle: half_angle.tan(),
+        floor_hit,
+        focus_distance,
+        aperture_m: optics.aperture_m,
     })
-}
-
-/// A circle of `segments` points around `center` on the plane perpendicular to
-/// `normal`.
-fn ring_points(center: Vec3, normal: Vec3, radius: f64, segments: usize) -> Vec<Vec3> {
-    let normal = normal.normalized().unwrap_or(Vec3::Z);
-    let mut tangent = normal.cross(Vec3::Z);
-    if tangent.length() < 1e-6 {
-        tangent = normal.cross(Vec3::X);
-    }
-    let tangent = tangent.normalized().unwrap_or(Vec3::X);
-    let bitangent = normal.cross(tangent);
-    let segments = segments.max(3);
-    (0..segments)
-        .map(|index| {
-            let angle = std::f64::consts::TAU * index as f64 / segments as f64;
-            center + tangent * (angle.cos() * radius) + bitangent * (angle.sin() * radius)
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -786,48 +869,126 @@ mod tests {
     }
 
     #[test]
-    fn a_beam_lands_on_the_floor_at_the_right_distance() {
-        let beam = beam_geometry(Vec3::new(0.0, 0.0, 5.0), 0.0, 0.0, 20.0).unwrap();
-        close(beam.length, 5.0);
-        let center = beam.floor_center.unwrap();
+    fn beam_edges_and_floor_footprint_come_from_the_same_rays() {
+        let beam = beam_model(
+            Vec3::new(0.0, 0.0, 5.0),
+            0.0,
+            0.0,
+            20.0,
+            None,
+            BeamOptics::default(),
+        )
+        .unwrap();
+        close(beam.end_distance(), 5.0);
+        let center = beam.floor_hit.unwrap();
         close(center.x, 0.0);
         close(center.y, 0.0);
         close(center.z, 0.0);
-        close(beam.radius, 5.0 * (10.0_f64).to_radians().tan());
-        assert_eq!(beam.ring(Vec3::new(0.0, 0.0, 5.0), 16).len(), 16);
-        assert_eq!(beam.floor_pool(24).unwrap().len(), 24);
+        let footprint = beam.floor_footprint(32);
+        assert_eq!(footprint.len(), 32, "every downward edge reaches the floor");
+        for (index, point) in footprint.iter().enumerate() {
+            close(point.z, 0.0);
+            let angle = std::f64::consts::TAU * index as f64 / 32.0;
+            let ray_hit = beam.edge_floor_hit(angle).unwrap();
+            close((*point - ray_hit).length(), 0.0);
+            let (_, radius, _) = beam.cone_coordinates(*point).unwrap();
+            close(radius, 1.0);
+            close(
+                (*point - center).length(),
+                5.0 * (10.0_f64).to_radians().tan(),
+            );
+        }
     }
 
     #[test]
     fn a_fixture_on_the_floor_has_no_beam_and_an_upward_beam_no_pool() {
-        assert!(beam_geometry(Vec3::new(0.0, 0.0, 0.0), 0.0, 0.0, 20.0).is_none());
-        let upward = beam_geometry(Vec3::new(0.0, 0.0, 5.0), 0.0, -90.0, 20.0).unwrap();
-        assert!(upward.floor_center.is_none());
-        assert_eq!(upward.length, BEAM_REACH);
-        assert!(upward.floor_pool(24).is_none());
+        assert!(beam_model(
+            Vec3::new(0.0, 0.0, 0.0),
+            0.0,
+            0.0,
+            20.0,
+            None,
+            BeamOptics::default()
+        )
+        .is_none());
+        let upward = beam_model(
+            Vec3::new(0.0, 0.0, 5.0),
+            0.0,
+            135.0,
+            20.0,
+            None,
+            BeamOptics::default(),
+        )
+        .unwrap();
+        assert!(upward.floor_hit.is_none());
+        assert_eq!(upward.end_distance(), BEAM_REACH);
+        assert!(upward.floor_footprint(32).is_empty());
     }
 
     #[test]
-    fn a_shallow_beam_has_an_elliptical_pool() {
-        let beam = beam_geometry(Vec3::new(0.0, 0.0, 5.0), 0.0, 75.0, 20.0).unwrap();
-        let pool = beam.floor_pool(32).unwrap();
-        let center = beam.floor_center.unwrap();
-        let long = pool
-            .iter()
-            .map(|point| (*point - center).length())
-            .fold(0.0, f64::max);
-        let short = pool
-            .iter()
-            .map(|point| (*point - center).length())
-            .fold(f64::INFINITY, f64::min);
-        assert!(long > short * 2.0, "the pool stretches along the beam");
+    fn a_shallow_beam_has_a_true_conic_footprint() {
+        let beam = beam_model(
+            Vec3::new(0.0, 0.0, 5.0),
+            0.0,
+            75.0,
+            20.0,
+            None,
+            BeamOptics::default(),
+        )
+        .unwrap();
+        let center = beam.floor_hit.unwrap();
+        let footprint = beam.floor_footprint(64);
+        assert!(footprint.len() >= 32, "downward edge rays reach the floor");
+        let mut long = 0.0_f64;
+        let mut short = f64::INFINITY;
+        for point in &footprint {
+            close(point.z, 0.0);
+            let (_, radius, _) = beam.cone_coordinates(*point).unwrap();
+            close(radius, 1.0);
+            let distance = (*point - center).length();
+            long = long.max(distance);
+            short = short.min(distance);
+        }
+        assert!(long > short * 2.0, "the footprint stretches along the beam");
+    }
+
+    #[test]
+    fn focus_is_sharp_at_its_plane_and_soft_away_from_it() {
+        let optics = BeamOptics::default();
+        let sharp = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, None, optics).unwrap();
+        close(sharp.focus_distance, 6.0);
+        close(sharp.defocus_metres(6.0), 0.0);
+        let focused =
+            beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(0.5), optics).unwrap();
+        let plane = focused.focus_distance;
+        close(focused.defocus_metres(plane), 0.0);
+        assert!(focused.defocus_metres(plane * 0.5) > 0.0);
+        assert!(focused.defocus_metres(plane * 2.0) > focused.defocus_metres(plane * 1.2));
+        assert!(focused.radial_softness(plane * 2.0) > focused.radial_softness(plane));
+        assert!(plane >= optics.focus_near_m && plane <= optics.focus_far_m);
     }
 
     #[test]
     fn a_beam_at_or_below_the_floor_is_not_drawn() {
-        assert!(beam_geometry(Vec3::new(0.0, 0.0, -1.0), 0.0, 0.0, 20.0).is_none());
-        let beam = beam_geometry(Vec3::new(3.0, 2.0, 4.0), 180.0, 30.0, 20.0).unwrap();
-        assert!(beam.floor_center.is_some());
+        assert!(beam_model(
+            Vec3::new(0.0, 0.0, -1.0),
+            0.0,
+            0.0,
+            20.0,
+            None,
+            BeamOptics::default()
+        )
+        .is_none());
+        let beam = beam_model(
+            Vec3::new(3.0, 2.0, 4.0),
+            180.0,
+            30.0,
+            20.0,
+            None,
+            BeamOptics::default(),
+        )
+        .unwrap();
+        assert!(beam.floor_hit.is_some());
         close(beam.direction.length(), 1.0);
     }
 }

@@ -604,9 +604,9 @@ A fixture now has a place on a stage. `Fixture 1 Position 2 0 -3` and
 `Group 1 Position -2 1 4` store metres on a Z-up stage: +X stage left, +Y
 upstage, +Z height, floor at zero. The origin is the default, the reply prints
 no unit, and the write goes through the same validated, undoable, journaled and
-lock-aware path as every other edit. Show format v16 adds the per-fixture
+lock-aware path as every other edit. Show format v16 added the per-fixture
 `position`; it is omitted while it is the origin, a v15 show loads at the
-origin, and v16 is one-way.
+origin, and the current format is v18.
 
 `Add Window → 3D Viewer` places an ordinary tile: title bar, close button,
 title-bar drag and corner resize are the shared gestures, and each window owns
@@ -616,30 +616,54 @@ clamped at ±89°, and a right drag pans on the camera's right/up basis so the
 content follows the pointer. Cameras are session state: never in the show,
 never in the desk, never sent as a command.
 
-The body is a dark stage with a one-metre grid and an origin marker, a marker
-at every fixture position (a full body for the nearest 128) with a number on
-the nearest ones, and a translucent beam with an elliptical floor pool tinted
-by the fixture's rendered colour and scaled by its dimmer. Projection,
-near-plane clipping and beam geometry are pure Rust in `view3d.rs` with no egui
-or engine dependency; the painter uses `egui::Mesh` and convex polygons only —
-no GL work, no depth buffer, no new dependency and no `unsafe`. Pan and tilt are
+The body is one clipped stage image drawn by the pure-Rust headless renderer in
+`view3d/light.rs`, with crisp egui markers and numbers on the 64 nearest fixture
+positions. A depth buffer draws the dark floor, one-metre grid, origin marker
+and fixture bodies. Light is added linearly from the same shared `BeamModel`:
+exact cone/floor pools, fixture-body hits, volumetric shafts and gobo
+projections. Colour is converted to linear once per snapshot, multiplied by
+dimmer, added, tone-mapped and encoded to sRGB, so white emits white, coloured
+beams keep their hue, overlapping beams brighten and dark gobo areas remove
+light. Focus drives logarithmic near/far distance and defocus blur; the generic
+moving spot has real Breakup, Dots, Star, Ring and Slit gobos, while old `Gobo
+1`…`Gobo 5` names get deterministic fallback patterns. Projection, near-plane
+clipping and beam economics stay pure Rust in `view3d.rs` with no egui or engine
+dependency, no GL call, no new dependency and no `unsafe`. Pan and tilt are
 physical degrees centred on the channel's midpoint, so a symmetric `-270..270`
 profile and an imported `0..540` profile both read 0° at 50 %.
 
 The Fixture Sheet and the rig are built from one `Stage`, so a cue or effect
-cannot show one value in the sheet and another in the viewer. Detail is capped
-for large rigs — the 128 nearest bodies, the 64 nearest beams (16 segments, 8
-above 64 fixtures) and the 64 nearest labels — and while a viewer is open on a
-rig over 64 fixtures the desktop takes a rig-only snapshot every 50 ms, with
-the full snapshot still every 250 ms. Each further block of 512 fixtures adds another 250 ms and 50 ms
-to those two floors, because the rig read grows with the patch: 4 096 fixtures
-refresh the beams every 400 ms and the full snapshot every 2 s. The engine lock
-is held while a snapshot is built, never while painting.
+cannot show one value in the sheet and another in the viewer. Built-in RGB,
+RGBW, moving wash and moving spot profiles home additive colour to white, so an
+unprogrammed bright fixture is visible instead of black. Profiles are `.olft`
+v2 with optional `optics` and channel-set `gobo` fields; v1 loads with defaults
+and saves as v2. Show format v18 embeds those fields and upgrades untouched old
+built-in profiles on load; untouched old library files upgrade on start while
+edited or imported profiles are kept. The library loader and old show/profile
+loaders are tested. Show v18 and `.olft` v2 are one-way: make backups before
+downgrading.
 
-What is deliberately missing: fixture rotation, stage presets, MVR matrix,
-truss or mesh import, pixel mapping, saved cameras, render-quality settings and
-shadow quality. The painter sorts translucent shapes back to front, so
-overlapping beams can order imperfectly where a depth pass would not.
+Each viewer caches its projection, texture, solid scene and gobo blur levels;
+it re-renders only when the tile, camera or rig changes. Beams are restricted to
+projected bounds, coarse 8 × 8 blocks skip empty areas, off-screen and dark
+fixtures are skipped, and internal resolution and volume samples step down
+deterministically for large tiles or rigs — without silently dropping beams at
+the normal 64-beam limit. The ignored `measure_light_render_cost` benchmark
+recorded 100 ms at 64 fixtures, 87 ms at 500 and 148 ms at 4 096 on the
+development host (release, 960 × 675 logical tile); the 4 096-fixture case
+renders at 17 × 12 internal pixels with every beam still contributing. While a
+viewer is open on a rig over 64 fixtures the desktop takes a rig-only snapshot
+every 50 ms, with the full snapshot still every 250 ms. Each further block of
+512 fixtures adds another 250 ms and 50 ms to those floors, because the rig read
+grows with the patch: 4 096 fixtures refresh the rig every 400 ms and the full
+snapshot every 2 s. The engine lock is held while a snapshot is built, never
+while painting.
+
+What is deliberately missing: walls or trusses, shadows between fixtures,
+external gobo image files, prism beams, strobe animation, fixture rotation,
+stage presets, MVR matrix/mesh import, pixel mapping, saved cameras, render
+quality settings and shadow quality. The display pass on a real screen is still
+required; headless pixel tests, not a viewed window, verify the image here.
 
 ## Presets and update clarity
 

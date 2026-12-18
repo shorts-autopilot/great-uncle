@@ -1,6 +1,6 @@
 {
   "format": "openlight-fixture-type",
-  "version": 1,
+  "version": 2,
   "manufacturer": "Generic",
   "name": "RGBW PAR",
   "description": "A four-colour LED PAR: 4-channel RGBW and 5-channel with a master dimmer.",
@@ -95,5 +95,5 @@
       ]
     }
   ],
-  "home": { "Dimmer": 0.0 }
+  "home": { "Dimmer": 0.0, "ColorAdd_R": 1.0, "ColorAdd_G": 1.0, "ColorAdd_B": 1.0, "ColorAdd_W": 1.0 }
 }

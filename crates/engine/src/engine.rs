@@ -2831,10 +2831,14 @@ impl Engine {
                     tilt_degrees: 0.0,
                     dimmer: 1.0,
                     color: Rgb::new(0.8, 0.8, 0.8),
+                    color_linear: Rgb::new(0.8, 0.8, 0.8).to_linear(),
                     beam_degrees: DEFAULT_BEAM_DEGREES,
+                    focus: None,
+                    gobo: None,
+                    optics: crate::fixture_type::Optics::default(),
                     error: None,
                 };
-                let (_, mode) = match self.show.mode_for(fixture) {
+                let (fixture_type, mode) = match self.show.mode_for(fixture) {
                     Ok(pair) => pair,
                     Err(error) => {
                         row.error = Some(error);
@@ -2850,7 +2854,11 @@ impl Engine {
                     1.0
                 };
                 row.color = color::swatch(mode, level).unwrap_or(Rgb::new(0.8, 0.8, 0.8));
+                row.color_linear = row.color.to_linear();
                 row.beam_degrees = beam_degrees(mode, level);
+                row.focus = focus_level(mode, &fixture_type.optics, level);
+                row.gobo = active_gobo(mode, level);
+                row.optics = fixture_type.optics;
                 row
             })
             .collect()
@@ -9066,6 +9074,57 @@ fn centred_degrees(mode: &Mode, attribute: &str, level: f64) -> f64 {
 /// enough to read on stage without swallowing the rig.
 const DEFAULT_BEAM_DEGREES: f64 = 20.0;
 
+/// Normalised Focus level for a mode that has a Focus channel. A channel with
+/// no physical scale falls back to the profile's default focus. A mode with no
+/// Focus channel returns `None`, so the viewer keeps it sharp at its surface.
+fn focus_level(
+    mode: &Mode,
+    optics: &crate::fixture_type::Optics,
+    level: impl Fn(&str) -> f64,
+) -> Option<f64> {
+    let channel = mode.channel_for("Focus")?;
+    let physical = channel.physical_at_level(level("Focus"));
+    let (min, max) = channel.physical_range().unwrap_or((0.0, 1.0));
+    let normalised = match physical {
+        Some(value) if max > min => (value - min) / (max - min),
+        Some(_) => optics.default_focus,
+        None => optics.default_focus,
+    };
+    Some(normalised.clamp(0.0, 1.0))
+}
+
+/// Resolve the current Gobo set to a pattern ID. Old profiles that only name
+/// sets `Gobo 1`..`Gobo 5` get deterministic fallback patterns.
+fn active_gobo(mode: &Mode, level: impl Fn(&str) -> f64) -> Option<String> {
+    let channel = mode.channel_for("Gobo").or_else(|| {
+        mode.channels
+            .iter()
+            .find(|channel| channel.attribute.to_ascii_lowercase().starts_with("gobo"))
+    })?;
+    let current = channel.discrete_set_at(level(&channel.attribute))?;
+    let name = current.name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case("open") || name.eq_ignore_ascii_case("no gobo")
+    {
+        return None;
+    }
+    if let Some(gobo) = &current.gobo {
+        if crate::fixture_type::is_gobo_pattern(gobo) {
+            return Some(gobo.trim().to_ascii_lowercase());
+        }
+    }
+    if let Some(pattern) = crate::fixture_type::gobo_from_name(name) {
+        return Some(pattern);
+    }
+    let index = channel
+        .functions
+        .iter()
+        .position(|function| function.name.eq_ignore_ascii_case(name))?;
+    Some(
+        crate::fixture_type::GOBO_PATTERNS[index % crate::fixture_type::GOBO_PATTERNS.len()]
+            .to_string(),
+    )
+}
+
 /// The full beam angle for the viewer: a zoom or beam-angle channel when the
 /// mode has one, otherwise [`DEFAULT_BEAM_DEGREES`] so every fixture can cast a
 /// visible beam.
@@ -13166,6 +13225,7 @@ mod tests {
             dmx_to: 255,
             physical_from: from,
             physical_to: to,
+            gobo: None,
         };
         let attribute = |name: &str, feature: &str, unit: &str| AttributeDef {
             name: name.into(),
@@ -13207,6 +13267,7 @@ mod tests {
                 ],
             }],
             home: Default::default(),
+            optics: Default::default(),
         });
         show.fixtures.push(Fixture {
             number: 1,
@@ -13286,6 +13347,130 @@ mod tests {
         let row = &wheel.listings().rig[0];
         assert!((row.color.b - 1.0).abs() < 1e-9, "{:?}", row.color);
         assert!(row.color.r < 0.1 && row.color.g < 0.1, "{:?}", row.color);
+    }
+
+    #[test]
+    fn rig_rows_resolve_focus_gobo_and_linear_colour() {
+        use crate::fixture_type::{AttributeDef, ChannelFunction, Optics};
+
+        let function =
+            |name: &str, dmx_from: u8, dmx_to: u8, from: f64, to: f64, gobo: Option<&str>| {
+                ChannelFunction {
+                    name: name.into(),
+                    dmx_from,
+                    dmx_to,
+                    physical_from: from,
+                    physical_to: to,
+                    gobo: gobo.map(str::to_string),
+                }
+            };
+        let attribute = |name: &str, feature: &str| AttributeDef {
+            name: name.into(),
+            pretty: name.into(),
+            feature: feature.into(),
+            unit: String::new(),
+        };
+        let channel = |offset: u16, attribute: &str, functions: Vec<ChannelFunction>| Channel {
+            offset,
+            fine_offset: None,
+            attribute: attribute.into(),
+            default_raw: 0,
+            functions,
+        };
+        let optics = Optics {
+            focus_near_m: 2.0,
+            focus_far_m: 40.0,
+            aperture_m: 0.07,
+            default_focus: 0.4,
+        };
+        let mut show = Show::new();
+        show.fixture_types.push(FixtureType {
+            manufacturer: "OpenLight".into(),
+            name: "Optics Test".into(),
+            description: String::new(),
+            attributes: vec![
+                attribute("Dimmer", "Dimmer"),
+                attribute("ColorAdd_R", "Color"),
+                attribute("ColorAdd_G", "Color"),
+                attribute("ColorAdd_B", "Color"),
+                attribute("Zoom", "Focus"),
+                attribute("Focus", "Focus"),
+                attribute("Gobo", "Gobo"),
+            ],
+            modes: vec![Mode {
+                name: "7ch".into(),
+                channels: vec![
+                    channel(
+                        1,
+                        "Dimmer",
+                        vec![function("Dimmer", 0, 255, 0.0, 100.0, None)],
+                    ),
+                    channel(
+                        2,
+                        "ColorAdd_R",
+                        vec![function("Red", 0, 255, 0.0, 100.0, None)],
+                    ),
+                    channel(
+                        3,
+                        "ColorAdd_G",
+                        vec![function("Green", 0, 255, 0.0, 100.0, None)],
+                    ),
+                    channel(
+                        4,
+                        "ColorAdd_B",
+                        vec![function("Blue", 0, 255, 0.0, 100.0, None)],
+                    ),
+                    channel(5, "Zoom", vec![function("Zoom", 0, 255, 10.0, 45.0, None)]),
+                    channel(
+                        6,
+                        "Focus",
+                        vec![function("Focus", 0, 255, 0.0, 100.0, None)],
+                    ),
+                    channel(
+                        7,
+                        "Gobo",
+                        vec![
+                            function("Open", 0, 15, 0.0, 15.0, None),
+                            function("Breakup", 16, 63, 16.0, 63.0, Some("breakup")),
+                            function("Gobo 3", 64, 111, 64.0, 111.0, None),
+                        ],
+                    ),
+                ],
+            }],
+            home: Default::default(),
+            optics,
+        });
+        show.fixtures.push(Fixture {
+            number: 1,
+            name: "Optics".into(),
+            type_key: "OpenLight Optics Test".into(),
+            mode: "7ch".into(),
+            universe: 1,
+            address: 1,
+            home: Default::default(),
+            position: RigPosition::new(0.0, 0.0, 5.0),
+            invert: Default::default(),
+        });
+        let mut engine = Engine::new(show);
+        let row = engine.rig_rows().remove(0);
+        assert_eq!(row.optics, optics);
+        assert_eq!(row.focus, Some(0.0));
+        assert_eq!(row.gobo, None);
+        assert_eq!(row.color_linear, row.color.to_linear());
+
+        engine.execute("Fixture 1 At Focus 50").unwrap();
+        engine.execute("Fixture 1 Gobo 2").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 100").unwrap();
+        let row = engine.rig_rows().remove(0);
+        assert_eq!(row.focus, Some(0.5));
+        assert_eq!(row.gobo.as_deref(), Some("breakup"));
+        assert_eq!(row.color, Rgb::new(1.0, 0.0, 0.0));
+        assert_eq!(row.color_linear, Rgb::new(1.0, 0.0, 0.0).to_linear());
+
+        engine.execute("Fixture 1 Gobo 3").unwrap();
+        assert_eq!(engine.rig_rows()[0].gobo.as_deref(), Some("star"));
+        engine.execute("Fixture 1 Gobo 1").unwrap();
+        assert_eq!(engine.rig_rows()[0].gobo, None, "Open has no gobo");
     }
 
     /// Not part of the normal run. Measures the two reads a 3D Viewer uses on

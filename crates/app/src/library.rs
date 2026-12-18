@@ -114,27 +114,48 @@ const BUILT_IN: &[(&str, &str)] = &[
     ),
 ];
 
-/// The 10-channel colour-wheel spot seeded before the RGB profile. A library
-/// file identical to this is the old built-in, not an operator edit, so it can
-/// be upgraded in place without discarding a profile someone changed.
-const LEGACY_MOVING_SPOT: &str = include_str!("../fixtures/legacy/generic-moving-spot-10ch.olft");
+/// Old seeded copies of built-ins. An exact match is the old built-in, not an
+/// operator edit, so it can be upgraded in place without losing edits.
+const LEGACY_BUILT_INS: &[(&str, &str)] = &[
+    (
+        "generic-moving-spot.olft",
+        include_str!("../fixtures/legacy/generic-moving-spot-10ch.olft"),
+    ),
+    (
+        "generic-moving-spot.olft",
+        include_str!("../fixtures/legacy/generic-moving-spot-12ch.olft"),
+    ),
+    (
+        "generic-rgb-par.olft",
+        include_str!("../fixtures/legacy/generic-rgb-par-v1.olft"),
+    ),
+    (
+        "generic-rgbw-par.olft",
+        include_str!("../fixtures/legacy/generic-rgbw-par-v1.olft"),
+    ),
+    (
+        "generic-moving-wash.olft",
+        include_str!("../fixtures/legacy/generic-moving-wash-v1.olft"),
+    ),
+];
 
-fn is_untouched_legacy_spot(name: &str, existing: &str) -> bool {
-    name == "generic-moving-spot.olft"
-        && existing.replace("\r\n", "\n") == LEGACY_MOVING_SPOT.replace("\r\n", "\n")
+fn is_untouched_legacy(name: &str, existing: &str) -> bool {
+    let existing = existing.replace("\r\n", "\n");
+    LEGACY_BUILT_INS.iter().any(|(legacy_name, contents)| {
+        *legacy_name == name && existing == contents.replace("\r\n", "\n")
+    })
 }
 
 /// Write any built-in profile that is missing from `directory` and return the
 /// files written. A file already there is left alone, so an edit or an import
-/// under the same name wins. The one exception is an untouched copy of the
-/// pre-RGB moving spot: it is upgraded so an existing library sees the profile.
+/// under the same name wins. Untouched copies of older built-ins are upgraded.
 pub fn seed(directory: &Path) -> Result<Vec<PathBuf>, String> {
     let mut written = Vec::new();
     for (name, contents) in BUILT_IN {
         let path = directory.join(name);
         if path.exists() {
             let untouched_legacy = fs::read_to_string(&path)
-                .map(|existing| is_untouched_legacy_spot(name, &existing))
+                .map(|existing| is_untouched_legacy(name, &existing))
                 .unwrap_or(false);
             if !untouched_legacy {
                 continue;
@@ -238,7 +259,11 @@ mod tests {
     fn seeding_upgrades_an_untouched_old_spot_and_keeps_an_edit() {
         let dir = temp_dir("seed-legacy-spot");
         let spot = dir.join("generic-moving-spot.olft");
-        fs::write(&spot, LEGACY_MOVING_SPOT).unwrap();
+        fs::write(
+            &spot,
+            include_str!("../fixtures/legacy/generic-moving-spot-10ch.olft"),
+        )
+        .unwrap();
 
         let written = seed(&dir).unwrap();
         assert!(written.contains(&spot), "the old built-in is upgraded");
@@ -285,6 +310,74 @@ mod tests {
             spot.attributes.iter().any(|item| item.name == "ColorWheel"),
             "the legacy mode keeps its colour wheel"
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn seeding_upgrades_old_rgb_and_wash_builtins_but_keeps_edits() {
+        let dir = temp_dir("seed-legacy-rgb");
+        let rgb = dir.join("generic-rgb-par.olft");
+        let rgbw = dir.join("generic-rgbw-par.olft");
+        let wash = dir.join("generic-moving-wash.olft");
+        fs::write(
+            &rgb,
+            include_str!("../fixtures/legacy/generic-rgb-par-v1.olft"),
+        )
+        .unwrap();
+        fs::write(
+            &rgbw,
+            include_str!("../fixtures/legacy/generic-rgbw-par-v1.olft"),
+        )
+        .unwrap();
+        fs::write(
+            &wash,
+            include_str!("../fixtures/legacy/generic-moving-wash-v1.olft"),
+        )
+        .unwrap();
+        let edited = format!(
+            "{}\n",
+            include_str!("../fixtures/legacy/generic-rgb-par-v1.olft")
+        );
+        let edited_dir = temp_dir("seed-edited-legacy");
+        let edited_path = edited_dir.join("generic-rgb-par.olft");
+        fs::write(&edited_path, &edited).unwrap();
+
+        let written = seed(&dir).unwrap();
+        assert!(written.contains(&rgb) && written.contains(&rgbw) && written.contains(&wash));
+        for file in [&rgb, &rgbw, &wash] {
+            let loaded = engine::FixtureTypeFile::from_file(file).unwrap();
+            assert_eq!(loaded.version, 2);
+            assert_eq!(loaded.home["ColorAdd_R"], 1.0);
+            assert!(loaded.optics.aperture_m > 0.0);
+        }
+        seed(&edited_dir).unwrap();
+        assert_eq!(fs::read_to_string(&edited_path).unwrap(), edited);
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(edited_dir);
+    }
+
+    #[test]
+    fn seeded_builtins_have_white_homes_and_named_gobos() {
+        let dir = temp_dir("seed-optics");
+        seed(&dir).unwrap();
+        let spot =
+            engine::FixtureTypeFile::from_file(&dir.join("generic-moving-spot.olft")).unwrap();
+        for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
+            assert_eq!(spot.home[name], 1.0);
+        }
+        let gobo = spot.modes[0]
+            .channels
+            .iter()
+            .find(|channel| channel.attribute == "Gobo")
+            .unwrap();
+        let patterns: Vec<&str> = gobo
+            .functions
+            .iter()
+            .filter_map(|function| function.gobo.as_deref())
+            .collect();
+        assert_eq!(patterns, ["breakup", "dots", "star", "ring", "slit"]);
+        assert!(spot.home.contains_key("Focus"));
+        assert!(spot.optics.focus_far_m > spot.optics.focus_near_m);
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -26,6 +26,7 @@ use engine::render::OutputFrame;
 use engine::{Engine, InputBinding, Runtime, RuntimeConfig, TransportBinding};
 
 pub use engine::color::Rgb;
+pub use engine::fixture_type::Optics;
 pub use engine::listing::{
     FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow, RigFixture, RowRun,
     SheetCell, SheetColumn, SheetRow, SheetSet, SheetTable, SheetTableRow, SheetValue, TimecodeRow,

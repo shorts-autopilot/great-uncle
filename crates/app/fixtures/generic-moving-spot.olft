@@ -1,9 +1,9 @@
 {
   "format": "openlight-fixture-type",
-  "version": 1,
+  "version": 2,
   "manufacturer": "Generic",
   "name": "Moving Spot",
-  "description": "A 12-channel LED moving spot: 16-bit pan and tilt, dimmer, RGB colour mixing, gobo wheel, zoom, focus and prism. The legacy 10-channel colour-wheel mode is kept so shows patched before the RGB profile still load.",
+  "description": "A 12-channel LED moving spot: 16-bit pan and tilt, dimmer, RGB colour mixing, a five-pattern gobo wheel, zoom, focus and prism. The legacy 10-channel colour-wheel mode is kept so shows patched before the RGB profile still load.",
   "attributes": [
     { "name": "Pan", "pretty": "Pan", "feature": "Position", "unit": "Degree" },
     { "name": "Tilt", "pretty": "Tilt", "feature": "Position", "unit": "Degree" },
@@ -77,11 +77,11 @@
           "default_raw": 0,
           "functions": [
             { "name": "Open", "dmx_from": 0, "dmx_to": 15, "physical_from": 0, "physical_to": 15 },
-            { "name": "Gobo 1", "dmx_from": 16, "dmx_to": 63, "physical_from": 16, "physical_to": 63 },
-            { "name": "Gobo 2", "dmx_from": 64, "dmx_to": 111, "physical_from": 64, "physical_to": 111 },
-            { "name": "Gobo 3", "dmx_from": 112, "dmx_to": 159, "physical_from": 112, "physical_to": 159 },
-            { "name": "Gobo 4", "dmx_from": 160, "dmx_to": 207, "physical_from": 160, "physical_to": 207 },
-            { "name": "Gobo 5", "dmx_from": 208, "dmx_to": 255, "physical_from": 208, "physical_to": 255 }
+            { "name": "Breakup", "dmx_from": 16, "dmx_to": 63, "physical_from": 16, "physical_to": 63, "gobo": "breakup" },
+            { "name": "Dots", "dmx_from": 64, "dmx_to": 111, "physical_from": 64, "physical_to": 111, "gobo": "dots" },
+            { "name": "Star", "dmx_from": 112, "dmx_to": 159, "physical_from": 112, "physical_to": 159, "gobo": "star" },
+            { "name": "Ring", "dmx_from": 160, "dmx_to": 207, "physical_from": 160, "physical_to": 207, "gobo": "ring" },
+            { "name": "Slit", "dmx_from": 208, "dmx_to": 255, "physical_from": 208, "physical_to": 255, "gobo": "slit" }
           ]
         },
         {
@@ -159,10 +159,11 @@
           "default_raw": 0,
           "functions": [
             { "name": "Open", "dmx_from": 0, "dmx_to": 15, "physical_from": 0, "physical_to": 15 },
-            { "name": "Gobo 1", "dmx_from": 16, "dmx_to": 47, "physical_from": 16, "physical_to": 47 },
-            { "name": "Gobo 2", "dmx_from": 48, "dmx_to": 79, "physical_from": 48, "physical_to": 79 },
-            { "name": "Gobo 3", "dmx_from": 80, "dmx_to": 111, "physical_from": 80, "physical_to": 111 },
-            { "name": "Gobo 4", "dmx_from": 112, "dmx_to": 143, "physical_from": 112, "physical_to": 143 }
+            { "name": "Breakup", "dmx_from": 16, "dmx_to": 63, "physical_from": 16, "physical_to": 63, "gobo": "breakup" },
+            { "name": "Dots", "dmx_from": 64, "dmx_to": 111, "physical_from": 64, "physical_to": 111, "gobo": "dots" },
+            { "name": "Star", "dmx_from": 112, "dmx_to": 159, "physical_from": 112, "physical_to": 159, "gobo": "star" },
+            { "name": "Ring", "dmx_from": 160, "dmx_to": 207, "physical_from": 160, "physical_to": 207, "gobo": "ring" },
+            { "name": "Slit", "dmx_from": 208, "dmx_to": 255, "physical_from": 208, "physical_to": 255, "gobo": "slit" }
           ]
         },
         {
@@ -193,5 +194,6 @@
       ]
     }
   ],
-  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0, "ColorWheel": 0.0, "Gobo": 0.0 }
+  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0, "ColorAdd_R": 1.0, "ColorAdd_G": 1.0, "ColorAdd_B": 1.0, "ColorWheel": 0.0, "Gobo": 0.0, "Focus": 0.5 },
+  "optics": { "focus_near_m": 2.0, "focus_far_m": 35.0, "aperture_m": 0.06, "default_focus": 0.5 }
 }

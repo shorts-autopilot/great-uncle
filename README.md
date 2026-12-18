@@ -103,7 +103,7 @@ tests and the MSRV job need no display.
 ## Quick start
 
 ```bash
-cargo test --workspace            # 710 tests, no hardware needed
+cargo test --workspace            # 733 tests, no hardware needed
 cargo run -p openlight-console    # interactive console
 cargo run -p openlight-console -- --ui   # full-screen terminal shell
 cargo run -p openlight-desktop --features gui   # native window

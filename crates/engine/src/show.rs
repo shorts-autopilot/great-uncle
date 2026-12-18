@@ -48,9 +48,11 @@ use crate::timecode::{
 };
 
 pub const SHOW_FORMAT: &str = "openlight-show";
-pub const SHOW_VERSION: u32 = 17;
+pub const SHOW_VERSION: u32 = 18;
 /// Older documents that still load, oldest first.
-pub const READABLE_VERSIONS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+pub const READABLE_VERSIONS: &[u32] = &[
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+];
 /// Fastest rate master accepted, as a factor (400%).
 pub const MAX_RATE_MASTER: f64 = 4.0;
 pub const MAX_UNIVERSE_SIZE: u16 = 512;
@@ -624,6 +626,9 @@ impl Show {
             if fixture_type.modes.is_empty() {
                 problems.push(format!("fixture type `{key}`: no DMX modes"));
             }
+            if let Err(error) = fixture_type.optics.validate() {
+                problems.push(format!("fixture type `{key}`: {error}"));
+            }
             for (attribute, level) in &fixture_type.home {
                 if fixture_type.attribute(attribute).is_none() {
                     problems.push(format!(
@@ -706,6 +711,14 @@ impl Show {
                                 "fixture type `{key}`, mode `{}`: function `{}` has a non-finite physical range",
                                 mode.name, function.name
                             ));
+                        }
+                        if let Some(gobo) = &function.gobo {
+                            if !crate::fixture_type::is_gobo_pattern(gobo) {
+                                problems.push(format!(
+                                    "fixture type `{key}`, mode `{}`: function `{}` has unknown gobo `{gobo}`",
+                                    mode.name, function.name
+                                ));
+                            }
                         }
                     }
                 }
@@ -1552,6 +1565,11 @@ impl Show {
         // Older versions lack the newer sections. Everything defaults (empty
         // pools, no timecode), so the document is upgraded in place on read and
         // saved as the current version.
+        if version < 18 {
+            for fixture_type in &mut show.fixture_types {
+                fixture_type.upgrade_legacy_builtin();
+            }
+        }
         show.version = SHOW_VERSION;
         let problems = show.validate();
         if !problems.is_empty() {
@@ -1838,7 +1856,7 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.contains("\"format\": \"openlight-show\""));
-        assert!(text.contains("\"version\": 17"));
+        assert!(text.contains("\"version\": 18"));
         assert!(text.contains("OpenLight Demo Wash"), "types are embedded");
         let _ = fs::remove_file(&path);
     }
@@ -1957,13 +1975,13 @@ mod tests {
         let path = temp_path("future");
         fs::write(
             &path,
-            r#"{"format":"openlight-show","version":18,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
+            r#"{"format":"openlight-show","version":19,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
         )
         .unwrap();
         let error = Show::load(&path).unwrap_err();
         assert!(matches!(
             error,
-            ShowError::UnsupportedVersion { found: 18, .. }
+            ShowError::UnsupportedVersion { found: 19, .. }
         ));
         let _ = fs::remove_file(&path);
     }
@@ -2904,6 +2922,73 @@ mod tests {
     }
 
     #[test]
+    fn version_seventeen_loads_and_upgrades_only_untouched_builtin_profiles() {
+        let legacy_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../app/fixtures/legacy/generic-rgb-par-v1.olft");
+        let legacy = crate::builder::FixtureTypeFile::from_file(&legacy_path)
+            .unwrap()
+            .into_type();
+        let mut show = Show::new();
+        show.fixture_types.push(legacy.clone());
+        let path = temp_path("v17-builtin");
+        let mut value = serde_json::to_value(&show).unwrap();
+        value["version"] = serde_json::json!(17);
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+
+        let loaded = Show::load(&path).unwrap();
+        assert_eq!(loaded.version, SHOW_VERSION);
+        let profile = &loaded.fixture_types[0];
+        for name in ["ColorAdd_R", "ColorAdd_G", "ColorAdd_B"] {
+            assert_eq!(profile.home[name], 1.0, "old RGB profiles become white");
+        }
+        loaded.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("\"version\": 18"), "{saved}");
+        let _ = fs::remove_file(&path);
+
+        let mut edited = show;
+        edited.fixture_types[0].home.insert("Dimmer".into(), 0.25);
+        let path = temp_path("v17-edited");
+        let mut value = serde_json::to_value(&edited).unwrap();
+        value["version"] = serde_json::json!(17);
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+        let loaded = Show::load(&path).unwrap();
+        let profile = &loaded.fixture_types[0];
+        assert_eq!(profile.home["Dimmer"], 0.25);
+        assert!(
+            !profile.home.contains_key("ColorAdd_R"),
+            "an edited embedded profile is left alone"
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn invalid_embedded_optics_and_gobos_are_rejected() {
+        let mut show = demo_show();
+        show.fixture_types[0].optics.aperture_m = 0.0;
+        let problems = show.validate();
+        assert!(
+            problems.iter().any(|problem| problem.contains("optics")),
+            "{problems:?}"
+        );
+        show.fixture_types[0].optics = Default::default();
+        show.fixture_types[0].modes[0].channels[0].functions.push(
+            crate::fixture_type::ChannelFunction {
+                name: "Bad".into(),
+                gobo: Some("spiral".into()),
+                ..Default::default()
+            },
+        );
+        let problems = show.validate();
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("gobo") && problem.contains("spiral")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
     fn version_thirteen_universes_merge_off_by_default() {
         let path = temp_path("v13-dmx");
         fs::write(
@@ -2923,7 +3008,7 @@ mod tests {
         assert!(universe.input_trigger.is_none());
         show.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 17"), "{saved}");
+        assert!(saved.contains("\"version\": 18"), "{saved}");
         assert!(saved.contains("\"merge\": \"Off\""), "{saved}");
         let _ = fs::remove_file(&path);
     }
@@ -2977,7 +3062,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains("\"version\": 17"), "{text}");
+        assert!(text.contains("\"version\": 18"), "{text}");
         assert!(text.contains("\"pages\""), "{text}");
         assert!(
             !text.contains("\"page\": 1"),

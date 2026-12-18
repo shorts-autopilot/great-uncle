@@ -37,6 +37,7 @@ fn channel(offset: u16, name: &str) -> Channel {
             dmx_to: 255,
             physical_from: 0.0,
             physical_to: 1.0,
+            gobo: None,
         }],
     }
 }
@@ -70,6 +71,7 @@ fn show_of(fixtures: u16, attributes: &[&str]) -> Show {
                 .collect(),
         }],
         home: Default::default(),
+        optics: Default::default(),
     });
     show.fixtures = (1..=fixtures)
         .map(|number| {

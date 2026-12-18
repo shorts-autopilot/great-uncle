@@ -68,7 +68,7 @@ pub use desk::{Desk, Masters};
 pub use effect::{Effect, Waveform};
 pub use engine::{CommandOutcome, Engine, RecoveryReport};
 pub use files::{format_utc, FileError, ShowFileInfo, BACKUP_LIMIT};
-pub use fixture_type::{split_key, Channel, ChannelFunction, FixtureType, Mode, DIMMER};
+pub use fixture_type::{split_key, Channel, ChannelFunction, FixtureType, Mode, Optics, DIMMER};
 pub use input::InputMixer;
 pub use levels::Levels;
 pub use listing::{

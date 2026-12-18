@@ -1,0 +1,99 @@
+{
+  "format": "openlight-fixture-type",
+  "version": 1,
+  "manufacturer": "Generic",
+  "name": "RGBW PAR",
+  "description": "A four-colour LED PAR: 4-channel RGBW and 5-channel with a master dimmer.",
+  "attributes": [
+    { "name": "Dimmer", "pretty": "Dimmer", "feature": "Dimmer", "unit": "Percent" },
+    { "name": "ColorAdd_R", "pretty": "Red", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_G", "pretty": "Green", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_B", "pretty": "Blue", "feature": "Color", "unit": "Percent" },
+    { "name": "ColorAdd_W", "pretty": "White", "feature": "Color", "unit": "Percent" }
+  ],
+  "modes": [
+    {
+      "name": "4ch",
+      "channels": [
+        {
+          "offset": 1,
+          "attribute": "ColorAdd_R",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 2,
+          "attribute": "ColorAdd_G",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 3,
+          "attribute": "ColorAdd_B",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 4,
+          "attribute": "ColorAdd_W",
+          "default_raw": 0,
+          "functions": [
+            { "name": "White", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5ch",
+      "channels": [
+        {
+          "offset": 1,
+          "attribute": "Dimmer",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Dimmer", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 2,
+          "attribute": "ColorAdd_R",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Red", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 3,
+          "attribute": "ColorAdd_G",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Green", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 4,
+          "attribute": "ColorAdd_B",
+          "default_raw": 0,
+          "functions": [
+            { "name": "Blue", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        },
+        {
+          "offset": 5,
+          "attribute": "ColorAdd_W",
+          "default_raw": 0,
+          "functions": [
+            { "name": "White", "dmx_from": 0, "dmx_to": 255, "physical_from": 0, "physical_to": 100 }
+          ]
+        }
+      ]
+    }
+  ],
+  "home": { "Dimmer": 0.0 }
+}

@@ -1,6 +1,6 @@
 {
   "format": "openlight-fixture-type",
-  "version": 1,
+  "version": 2,
   "manufacturer": "Generic",
   "name": "RGB PAR",
   "description": "A three-colour LED PAR: 3-channel RGB and 4-channel with a master dimmer.",
@@ -78,5 +78,5 @@
       ]
     }
   ],
-  "home": { "Dimmer": 0.0 }
+  "home": { "Dimmer": 0.0, "ColorAdd_R": 1.0, "ColorAdd_G": 1.0, "ColorAdd_B": 1.0 }
 }

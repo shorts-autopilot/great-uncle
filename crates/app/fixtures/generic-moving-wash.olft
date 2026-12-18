@@ -1,6 +1,6 @@
 {
   "format": "openlight-fixture-type",
-  "version": 1,
+  "version": 2,
   "manufacturer": "Generic",
   "name": "Moving Wash",
   "description": "A 12-channel LED moving wash: 16-bit pan and tilt, RGBW, zoom, focus and strobe.",
@@ -105,5 +105,6 @@
       ]
     }
   ],
-  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0 }
+  "home": { "Pan": 0.5, "Tilt": 0.5, "Dimmer": 0.0, "ColorAdd_R": 1.0, "ColorAdd_G": 1.0, "ColorAdd_B": 1.0, "ColorAdd_W": 1.0, "Focus": 0.5 },
+  "optics": { "focus_near_m": 1.5, "focus_far_m": 30.0, "aperture_m": 0.1, "default_focus": 0.5 }
 }
