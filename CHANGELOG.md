@@ -39,8 +39,8 @@ All notable changes to OpenLight are recorded here. The format follows
   cone-boundary pools, gobos, distance and Zoom focus, the separate gobo focal
   plane, the gentle grid, full-resolution sizing, additive colour defaults,
   depth order and small tiles; the ignored `measure_light_render_cost` benchmark
-  records roughly 162 ms full / 130 ms light-only at 16 fixtures, 152 / 127 ms
-  at 64, 175 / 144 ms at 500 and 277 / 226 ms at 4 096 on the development host.
+  records roughly 118 ms full / 84 ms light-only at 16 fixtures, 105 / 76 ms
+  at 64, 108 / 83 ms at 500 and 154 / 105 ms at 4 096 on the development host.
   Visual display testing is still required on a machine with a display.
 - An Encoder Bar window: a landscape tile (default 8 × 3 cells, minimum
   4 × 2) with eight feature tabs — Dimmer, Position, Gobo, Color, Beam, Focus,
@@ -233,18 +233,19 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Fixed
 
-- **3D Viewer beam edges now match the floor pools exactly.** Shaft volumes and
-  floor surfaces share one radial edge-softness profile, resolved in the shaft
-  by safeguarded Newton-bisection inside an outer-cone bracket over the full
-  soft support envelope (`radial <= 1 + radial_softness(axial)`) and integrated
-  with Gauss-Legendre depth samples. Focused edges stay hard and defocused edges stay soft in both
-  the shaft and the pool, including the soft halo outside the geometric cone.
-  Beam hulls are now conservative screen bounds with dense circumscribed rings,
-  near-apex rings and full extension to the far floor crossing of the upper
-  soft cone edge for tilted beams, so wide and tilted beams no longer clip,
-  truncate or show low-polygon facets. Headless tests cover dense hull
-  containment in every quality tier, the soft shaft and pool halos, the exact
-  bracketed support interval across beam types and the soft floor-pool hull.
+- **3D Viewer beam sides now stay straight from fixture to floor.** Shafts and
+  floor pools share one fixed geometric cone and the same inward edge-softness
+  profile. Focused edges stay hard and defocused edges fade smoothly inside the
+  cone, so the outside boundary never bulges, bends or hits a softness step.
+  Shafts intersect the geometric cone analytically and integrate the shared
+  profile with Gauss-Legendre depth samples. Beam hulls are conservative screen
+  bounds built from the apex and one circumscribed end ring, with full extension
+  to the far floor crossing of the upper cone edge for tilted beams, so wide and
+  tilted beams no longer clip, truncate or show low-polygon facets. Headless
+  tests cover inward defocus, straight shaft support across Focus levels for
+  vertical and tilted beams, the open-cone floor fallback, straight cone hull
+  containment in every segment tier, the exact floor-pool hull boundary and a
+  16-beam focused shaft edge.
 - The 3D Viewer inside a tile. Projection started at the screen's top-left
   corner instead of the window's, so a window that did not fill the workspace
   drew the stage outside its own body and turned about a centre away from the

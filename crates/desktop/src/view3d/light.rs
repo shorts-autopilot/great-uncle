@@ -15,10 +15,7 @@ use std::sync::{Mutex, OnceLock};
 
 use openlight_app::RigFixture;
 
-use super::{
-    beam_model, BeamModel, BeamOptics, Camera, Vec3, BEAM_REACH, FOV_DEGREES, MAX_SOFTNESS,
-    NEAR_PLANE,
-};
+use super::{beam_model, BeamModel, BeamOptics, Camera, Vec3, BEAM_REACH, FOV_DEGREES, NEAR_PLANE};
 
 const GROUND_MIN: f64 = -12.0;
 const GROUND_MAX: f64 = 12.0;
@@ -38,12 +35,6 @@ const BODY_SURFACE_VIEW_LIMIT: usize = 256;
 const GOBO_SIZE: usize = 256;
 const GOBO_LEVELS: usize = 33;
 const SRGB_LUT_SIZE: usize = 8192;
-/// The soft support of a beam extends at most this far outside the geometric
-/// cone: radius = axial * tan(half angle) * (1 + softness).
-const OUTER_SUPPORT_FACTOR: f64 = 1.0 + MAX_SOFTNESS + 1e-6;
-/// Safeguarded Newton-bisection limits for the soft support boundary.
-const SUPPORT_TOLERANCE_REL: f64 = 1e-4;
-const SUPPORT_MAX_STEPS: usize = 16;
 /// Cached nine-tap disk: offsets are in units of the blur radius and weights
 /// sum to 1. The blur levels per gobo are built once when first used.
 const BLUR_TABLE: [(f64, f64, f64); 9] = [
@@ -764,38 +755,20 @@ fn convex_hull(points: &mut Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     lower
 }
 
-#[derive(Clone, Copy)]
-struct HullQuality {
-    rings: &'static [f64],
-    shaft_segments: usize,
-    floor_segments: usize,
-}
+const HULL_NORMAL_SEGMENTS: usize = 48;
+const HULL_MEDIUM_SEGMENTS: usize = 24;
+const HULL_COARSE_SEGMENTS: usize = 12;
+/// Relative and metre padding keep the sampled hull outside the smooth cone.
+const HULL_PAD_REL: f64 = 1.002;
+const HULL_PAD_M: f64 = 0.02;
 
-const HULL_NORMAL: HullQuality = HullQuality {
-    rings: &[
-        0.03, 0.08, 0.15, 0.24, 0.34, 0.45, 0.56, 0.67, 0.78, 0.88, 0.95, 1.0,
-    ],
-    shaft_segments: 48,
-    floor_segments: 48,
-};
-const HULL_MEDIUM: HullQuality = HullQuality {
-    rings: &[0.035, 0.09, 0.17, 0.28, 0.41, 0.55, 0.69, 0.83, 0.93, 1.0],
-    shaft_segments: 24,
-    floor_segments: 24,
-};
-const HULL_COARSE: HullQuality = HullQuality {
-    rings: &[0.05, 0.12, 0.24, 0.4, 0.58, 0.76, 0.9, 1.0],
-    shaft_segments: 12,
-    floor_segments: 12,
-};
-
-fn hull_quality(rig_len: usize) -> HullQuality {
+fn hull_segments(rig_len: usize) -> usize {
     if rig_len > 1024 {
-        HULL_COARSE
+        HULL_COARSE_SEGMENTS
     } else if rig_len > 256 {
-        HULL_MEDIUM
+        HULL_MEDIUM_SEGMENTS
     } else {
-        HULL_NORMAL
+        HULL_NORMAL_SEGMENTS
     }
 }
 
@@ -827,81 +800,38 @@ fn ring_samples(segments: usize) -> &'static [(f64, f64)] {
         .as_slice()
 }
 
-/// Axial length that safely contains the whole visible cone down to the floor.
-/// A tilted cone reaches the floor farther on its upstage side than on its
-/// axis, so stopping at the axis floor hit would cut off part of the shaft.
+/// Axial length of the exact cone at its farthest floor crossing. A tilted
+/// cone reaches the floor farther on its upstage side than on its axis.
 fn shaft_hull_end(model: BeamModel) -> f64 {
     if model.floor_hit.is_some() {
         let vertical = (1.0 - model.direction.z * model.direction.z)
             .max(0.0)
             .sqrt();
-        let outer_k = model.tan_half_angle * OUTER_SUPPORT_FACTOR;
-        // The upper edge of the cone stays above the floor longer than the
-        // axis, so subtract its upward reach from the axis descent.
-        let descent = -model.direction.z - outer_k * vertical;
-        if descent <= 1e-9 {
-            return BEAM_REACH;
+        let descent = -model.direction.z - model.tan_half_angle * vertical;
+        if descent > 1e-9 {
+            return (model.apex.z / descent).clamp(0.05, BEAM_REACH);
         }
-        let upper = (model.apex.z / descent).clamp(0.05, BEAM_REACH);
-        let height = |axial: f64| -> f64 {
-            let radius = axial * model.tan_half_angle * (1.0 + model.radial_softness(axial));
-            model.apex.z + axial * model.direction.z + radius * vertical
-        };
-        if height(BEAM_REACH) >= 0.0 {
-            return BEAM_REACH;
-        }
-        // Sample once, then bisect the last crossing of the floor. This keeps
-        // the hull just large enough to contain the visible far side.
-        let probes = 16;
-        let mut last_above = 0.0_f64;
-        let mut first_below = upper;
-        for probe in 0..=probes {
-            let axial = upper * probe as f64 / probes as f64;
-            if height(axial) >= 0.0 {
-                last_above = axial;
-            } else {
-                first_below = axial;
-                break;
-            }
-        }
-        for _ in 0..6 {
-            let mid = 0.5 * (last_above + first_below);
-            if height(mid) >= 0.0 {
-                last_above = mid;
-            } else {
-                first_below = mid;
-            }
-        }
-        return (last_above + 0.01 * upper).clamp(0.05, BEAM_REACH);
     }
     BEAM_REACH
 }
 
-fn shaft_hull(model: BeamModel, projection: &Projection, quality: HullQuality) -> Option<Hull2D> {
-    let segments = quality.shaft_segments;
+fn shaft_hull(model: BeamModel, projection: &Projection, segments: usize) -> Option<Hull2D> {
     let table = ring_samples(segments);
-    let mut points = Vec::with_capacity(1 + quality.rings.len() * segments);
+    let mut points = Vec::with_capacity(1 + segments);
     let Some(apex) = projection.project_normalized(model.apex) else {
         return Some(Hull2D::screen());
     };
     points.push(apex);
     let end = shaft_hull_end(model);
-    let circumscribe = circle_circumscribe(segments);
-    for &fraction in quality.rings {
-        let axial = end * fraction;
-        let outer_radius = axial * model.tan_half_angle * (1.0 + model.radial_softness(axial));
-        // The extra 2 % and 2 cm keep chords between sample rings and convex
-        // hull vertices outside the curved outer envelope.
-        let radius = outer_radius * circumscribe * 1.02 + 0.02;
-        let centre = model.apex + model.direction * axial;
-        for &(cos_a, sin_a) in table {
-            let point =
-                centre + model.tangent * (cos_a * radius) + model.bitangent * (sin_a * radius);
-            let Some(screen) = projection.project_normalized(point) else {
-                return Some(Hull2D::screen());
-            };
-            points.push(screen);
-        }
+    let radius =
+        end * model.tan_half_angle * circle_circumscribe(segments) * HULL_PAD_REL + HULL_PAD_M;
+    let centre = model.apex + model.direction * end;
+    for &(cos_a, sin_a) in table {
+        let point = centre + model.tangent * (cos_a * radius) + model.bitangent * (sin_a * radius);
+        let Some(screen) = projection.project_normalized(point) else {
+            return Some(Hull2D::screen());
+        };
+        points.push(screen);
     }
     let hull = convex_hull(&mut points);
     if hull.len() < 3 {
@@ -924,45 +854,11 @@ fn shaft_hull(model: BeamModel, projection: &Projection, quality: HullQuality) -
     Some(Hull2D { points: normalized })
 }
 
-/// Screen hull of the floor pool, expanded to include the soft edge halo.
-/// Open or very shallow floor conics fall back to the full shaft hull.
-fn floor_pool_hull(
-    model: BeamModel,
-    projection: &Projection,
-    quality: HullQuality,
-) -> Option<Hull2D> {
-    let segments = quality.floor_segments;
+/// Screen hull of the exact floor pool. Open or very shallow floor conics fall
+/// back to the full shaft hull.
+fn floor_pool_hull(model: BeamModel, projection: &Projection, segments: usize) -> Option<Hull2D> {
     let table = ring_samples(segments);
-    // Softness is V-shaped around focus, so its maximum on an axial range is
-    // at one endpoint. Scan the outer cone footprint to find the axial range,
-    // then bound the whole soft floor boundary with that maximum softness.
-    let scan_table = ring_samples(48);
-    let tan_outer = model.tan_half_angle * OUTER_SUPPORT_FACTOR;
-    let mut min_axial = f64::INFINITY;
-    let mut max_axial = 0.0_f64;
-    for &(cos_a, sin_a) in scan_table {
-        let offset = model.tangent * (cos_a * tan_outer) + model.bitangent * (sin_a * tan_outer);
-        let direction = (model.direction + offset).normalized()?;
-        if direction.z >= -1e-6 {
-            return None;
-        }
-        let distance = model.apex.z / -direction.z;
-        if !distance.is_finite() || distance <= 0.0 {
-            return None;
-        }
-        let point = model.apex + direction * distance;
-        let axial = (point - model.apex).dot(model.direction);
-        if axial <= 0.0 || axial > BEAM_REACH {
-            return None;
-        }
-        min_axial = min_axial.min(axial);
-        max_axial = max_axial.max(axial);
-    }
-    let max_softness = model
-        .radial_softness(min_axial)
-        .max(model.radial_softness(max_axial));
-    let radial_scale = (1.0 + max_softness + 0.02).min(OUTER_SUPPORT_FACTOR);
-    let tan_radius = model.tan_half_angle * radial_scale * circle_circumscribe(segments);
+    let tan_radius = model.tan_half_angle * circle_circumscribe(segments) * HULL_PAD_REL;
     let mut points = Vec::with_capacity(segments);
     for &(cos_a, sin_a) in table {
         let offset = model.tangent * (cos_a * tan_radius) + model.bitangent * (sin_a * tan_radius);
@@ -1037,7 +933,7 @@ fn prepare_beam(
     fixture: &RigFixture,
     index: usize,
     projection: &Projection,
-    quality: HullQuality,
+    hull_segments: usize,
 ) -> Option<PreparedBeam> {
     if fixture.error.is_some()
         || fixture.dimmer <= 0.001
@@ -1062,7 +958,7 @@ fn prepare_beam(
         fixture.focus,
         optics,
     )?;
-    let hull = shaft_hull(model, projection, quality)?;
+    let hull = shaft_hull(model, projection, hull_segments)?;
     let bbox = hull.bbox();
     Some(PreparedBeam {
         fixture_index: index,
@@ -1086,12 +982,12 @@ fn render_light(rig: &[RigFixture], projection: &Projection, solid: &SolidScene)
     let height = projection.height;
     let pixels = width * height;
     let camera = projection.camera;
-    let quality = hull_quality(rig.len());
+    let hull_segments = hull_segments(rig.len());
     let threads = worker_count(height, pixels);
     let mut beams: Vec<PreparedBeam> = if threads <= 1 || rig.len() < 8 {
         rig.iter()
             .enumerate()
-            .filter_map(|(index, fixture)| prepare_beam(fixture, index, projection, quality))
+            .filter_map(|(index, fixture)| prepare_beam(fixture, index, projection, hull_segments))
             .collect()
     } else {
         let next = AtomicUsize::new(0);
@@ -1111,7 +1007,7 @@ fn render_light(rig: &[RigFixture], projection: &Projection, solid: &SolidScene)
                         let end = (start + chunk_size).min(rig.len());
                         for (offset, fixture) in rig[start..end].iter().enumerate() {
                             if let Some(beam) =
-                                prepare_beam(fixture, start + offset, projection, quality)
+                                prepare_beam(fixture, start + offset, projection, hull_segments)
                             {
                                 local.push(beam);
                             }
@@ -1143,7 +1039,7 @@ fn render_light(rig: &[RigFixture], projection: &Projection, solid: &SolidScene)
             |band, _, _| {
                 for beam in band {
                     beam.surface_spans = if beam.model.floor_hit.is_some() {
-                        floor_pool_hull(beam.model, projection, quality)
+                        floor_pool_hull(beam.model, projection, hull_segments)
                             .as_ref()
                             .and_then(|floor| hull_spans(floor, surface_width, surface_height))
                             .or_else(|| hull_spans(&beam.shaft_hull, surface_width, surface_height))
@@ -1488,8 +1384,7 @@ fn render_volume_band_into(
         let w_perp = w - model.direction * w_ax;
         let w_perp2 = w_perp.dot(w_perp);
         let k2 = model.tan_half_angle * model.tan_half_angle;
-        let outer_k2 = k2 * OUTER_SUPPORT_FACTOR * OUTER_SUPPORT_FACTOR;
-        let qc_outer = w_perp2 - outer_k2 * w_ax * w_ax;
+        let qc = w_perp2 - k2 * w_ax * w_ax;
         for py in row_start..row_end {
             let Some((sx0, sx1)) = spans.span(py) else {
                 continue;
@@ -1501,54 +1396,43 @@ fn render_volume_band_into(
                 let r_perp = ray - model.direction * r_ax;
                 let r_perp2 = r_perp.dot(r_perp);
                 let w_dot_r = w_perp.dot(r_perp);
-                let qa_outer = r_perp2 - outer_k2 * r_ax * r_ax;
-                let qb_outer = 2.0 * (w_dot_r - outer_k2 * w_ax * r_ax);
-                if let Some(outer) = cone_ray_interval(qa_outer, qb_outer, qc_outer, w_ax, r_ax) {
-                    let support = RaySupport {
-                        model,
-                        w_ax,
-                        r_ax,
-                        w_perp2,
-                        w_dot_r,
-                        r_perp2,
-                        k2,
-                    };
-                    if let Some((t0, t1)) = support.interval(outer) {
-                        let t_start = t0.max(NEAR_PLANE);
-                        let mut t_end = t1;
-                        if depth[index].is_finite() {
-                            t_end = t_end.min(depth[index] - 0.002);
+                let qa = r_perp2 - k2 * r_ax * r_ax;
+                let qb = 2.0 * (w_dot_r - k2 * w_ax * r_ax);
+                if let Some((t0, t1)) = cone_ray_interval(qa, qb, qc, w_ax, r_ax) {
+                    let t_start = t0.max(NEAR_PLANE);
+                    let mut t_end = t1;
+                    if depth[index].is_finite() {
+                        t_end = t_end.min(depth[index] - 0.002);
+                    }
+                    if t_end > t_start {
+                        let mid = 0.5 * (t_start + t_end);
+                        let half = 0.5 * (t_end - t_start);
+                        let mut sum = [0.0_f64; 3];
+                        for &(node, quadrature_weight) in quadrature {
+                            let t = mid + half * node;
+                            let axial = w_ax + t * r_ax;
+                            let perpendicular = w_perp + r_perp * t;
+                            let Some((radial, edge_gobo)) =
+                                beam_edge_and_gobo(model, gobo, perpendicular, axial)
+                            else {
+                                continue;
+                            };
+                            let falloff = 1.0 / (1.0 + 0.02 * axial * axial);
+                            let profile = edge_gobo * (1.0 - 0.35 * radial.min(1.0).powi(2));
+                            let weight = profile
+                                * falloff
+                                * half
+                                * quadrature_weight
+                                * VOLUME_DENSITY
+                                * dimmer;
+                            sum[0] += colour.x * weight;
+                            sum[1] += colour.y * weight;
+                            sum[2] += colour.z * weight;
                         }
-                        if t_end > t_start {
-                            let mid = 0.5 * (t_start + t_end);
-                            let half = 0.5 * (t_end - t_start);
-                            let mut sum = [0.0_f64; 3];
-                            for &(node, quadrature_weight) in quadrature {
-                                let t = mid + half * node;
-                                let axial = w_ax + t * r_ax;
-                                let perpendicular = w_perp + r_perp * t;
-                                let Some((radial, edge_gobo)) =
-                                    beam_edge_and_gobo(model, gobo, perpendicular, axial)
-                                else {
-                                    continue;
-                                };
-                                let falloff = 1.0 / (1.0 + 0.02 * axial * axial);
-                                let profile = edge_gobo * (1.0 - 0.35 * radial.min(1.0).powi(2));
-                                let weight = profile
-                                    * falloff
-                                    * half
-                                    * quadrature_weight
-                                    * VOLUME_DENSITY
-                                    * dimmer;
-                                sum[0] += colour.x * weight;
-                                sum[1] += colour.y * weight;
-                                sum[2] += colour.z * weight;
-                            }
-                            let local_index = (py - band_y0) * width + px;
-                            light[local_index][0] += sum[0];
-                            light[local_index][1] += sum[1];
-                            light[local_index][2] += sum[2];
-                        }
+                        let local_index = (py - band_y0) * width + px;
+                        light[local_index][0] += sum[0];
+                        light[local_index][1] += sum[1];
+                        light[local_index][2] += sum[2];
                     }
                 }
                 ray = ray + x_step;
@@ -1688,211 +1572,6 @@ fn tone_map_band_into(
                 to_byte(base[2] + surface[2] + volume[2]),
                 255,
             ];
-        }
-    }
-}
-
-/// Ray data used to tighten a ray against the soft outer beam envelope.
-#[derive(Clone, Copy)]
-struct RaySupport {
-    model: BeamModel,
-    w_ax: f64,
-    r_ax: f64,
-    w_perp2: f64,
-    w_dot_r: f64,
-    r_perp2: f64,
-    k2: f64,
-}
-
-impl RaySupport {
-    fn margin_and_slope(self, t: f64) -> (f64, f64) {
-        let axial = self.w_ax + t * self.r_ax;
-        if !(axial > 0.0 && axial <= BEAM_REACH) {
-            return (1.0, 0.0);
-        }
-        let perpendicular2 = self.w_perp2 + 2.0 * self.w_dot_r * t + self.r_perp2 * t * t;
-        let (softness, softness_slope) = self.model.radial_softness_and_slope(axial);
-        let factor = 1.0 + softness;
-        let margin = perpendicular2 - self.k2 * axial * axial * factor * factor;
-        let slope = 2.0 * (self.r_perp2 * t + self.w_dot_r)
-            - self.k2
-                * (2.0 * axial * self.r_ax * factor * factor
-                    + 2.0 * axial * axial * factor * softness_slope * self.r_ax);
-        (margin, slope)
-    }
-
-    fn margin(self, t: f64) -> f64 {
-        let axial = self.w_ax + t * self.r_ax;
-        if !(axial > 0.0 && axial <= BEAM_REACH) {
-            return 1.0;
-        }
-        let perpendicular2 = self.w_perp2 + 2.0 * self.w_dot_r * t + self.r_perp2 * t * t;
-        let factor = 1.0 + self.model.radial_softness(axial);
-        perpendicular2 - self.k2 * axial * axial * factor * factor
-    }
-
-    /// Safeguarded Newton-bisection between one point outside the soft
-    /// support (positive margin) and one inside it. The bracket always holds
-    /// the true boundary; a Newton step that leaves it falls back to bisection.
-    fn boundary_between(self, outside: f64, inside: f64, guess: f64) -> f64 {
-        let mut out = outside;
-        let mut inn = inside;
-        // An outer-cone root is analytically outside the true soft support.
-        // Only reach/axis clips can start inside it, so check just those cases.
-        let axial_out = self.w_ax + out * self.r_ax;
-        if (axial_out <= 1e-7 || axial_out >= BEAM_REACH - 1e-7) && self.margin(out) <= 0.0 {
-            return out;
-        }
-        let low = out.min(inn);
-        let high = out.max(inn);
-        let mut t = if guess.is_finite() && guess > low && guess < high {
-            guess
-        } else {
-            0.5 * (out + inn)
-        };
-        for _ in 0..SUPPORT_MAX_STEPS {
-            let (margin, slope) = self.margin_and_slope(t);
-            if margin > 0.0 {
-                out = t;
-            } else {
-                inn = t;
-            }
-            let scale = 1.0 + out.abs().max(inn.abs());
-            let tolerance = SUPPORT_TOLERANCE_REL * scale;
-            if (inn - out).abs() <= tolerance {
-                return 0.5 * (out + inn);
-            }
-            let low = out.min(inn);
-            let high = out.max(inn);
-            let step = if slope.abs() > 1e-12 {
-                t - margin / slope
-            } else {
-                f64::NAN
-            };
-            let next = if step.is_finite() && step > low && step < high {
-                step
-            } else {
-                0.5 * (out + inn)
-            };
-            if (next - t).abs() <= tolerance {
-                return next;
-            }
-            t = next;
-        }
-        t
-    }
-
-    /// Find a point inside the soft support. The radial minimum is the common
-    /// case; a probe grid and golden-section search find narrow or offset
-    /// lobes when strong defocus changes the softness along a long ray.
-    fn inside_seed(self, lo: f64, hi: f64, hint: f64) -> Option<f64> {
-        let hint = hint.clamp(lo, hi);
-        let mut best_margin = self.margin(hint);
-        if best_margin <= 0.0 {
-            return Some(hint);
-        }
-        let mut best_t = hint;
-        const PROBES: usize = 8;
-        for probe in 0..=PROBES {
-            let t = lo + (hi - lo) * probe as f64 / PROBES as f64;
-            let margin = self.margin(t);
-            if margin <= 0.0 {
-                return Some(t);
-            }
-            if margin < best_margin {
-                best_margin = margin;
-                best_t = t;
-            }
-        }
-        // A narrow support dip can sit between probes when the softness
-        // changes strongly along the ray. Do not pay for a search on obvious
-        // misses in a nearly uniform cone.
-        let best_axial = (self.w_ax + best_t * self.r_ax).max(0.05);
-        let best_softness = self.model.radial_softness(best_axial);
-        let best_limit = self.k2 * best_axial * best_axial * (1.0 + best_softness).powi(2);
-        let relative = best_margin / best_limit.max(1e-9);
-        let u0 = (self.w_ax + lo * self.r_ax).max(0.0);
-        let u1 = (self.w_ax + hi * self.r_ax).max(0.0);
-        let endpoint_softness = self
-            .model
-            .radial_softness(u0)
-            .max(self.model.radial_softness(u1));
-        if relative > 0.25 && endpoint_softness - best_softness < 0.2 {
-            return None;
-        }
-        let step = (hi - lo) / PROBES as f64;
-        let mut a = (best_t - step).max(lo);
-        let mut b = (best_t + step).min(hi);
-        const PHI: f64 = 0.618_033_988_749_894_9;
-        let mut c = b - (b - a) * PHI;
-        let mut d = a + (b - a) * PHI;
-        let mut fc = self.margin(c);
-        if fc <= 0.0 {
-            return Some(c);
-        }
-        let mut fd = self.margin(d);
-        if fd <= 0.0 {
-            return Some(d);
-        }
-        for _ in 0..12 {
-            if fc < fd {
-                b = d;
-                d = c;
-                fd = fc;
-                c = b - (b - a) * PHI;
-                fc = self.margin(c);
-                if fc <= 0.0 {
-                    return Some(c);
-                }
-            } else {
-                a = c;
-                c = d;
-                fc = fd;
-                d = a + (b - a) * PHI;
-                fd = self.margin(d);
-                if fd <= 0.0 {
-                    return Some(d);
-                }
-            }
-        }
-        None
-    }
-
-    /// Bracketed solver for the exact support of
-    /// `radial <= 1 + radial_softness(axial)`. The outer cone bounds every
-    /// possible support point; a seed inside the support plus a softness guess
-    /// gives a fast Newton step, while each boundary keeps a positive/negative
-    /// bracket so a bad step falls back to bisection instead of clipping light.
-    fn interval(self, outer: (f64, f64)) -> Option<(f64, f64)> {
-        let (lo, hi) = outer;
-        let denominator = 2.0 * self.r_perp2 * self.w_ax - 2.0 * self.r_ax * self.w_dot_r;
-        let t_min = if denominator.abs() > 1e-12 {
-            (2.0 * self.r_ax * self.w_perp2 - 2.0 * self.w_dot_r * self.w_ax) / denominator
-        } else {
-            0.5 * (lo + hi)
-        };
-        let t_min = t_min.clamp(lo, hi);
-        let seed = self.inside_seed(lo, hi, t_min)?;
-        let seed_axial = (self.w_ax + seed * self.r_ax).max(0.0);
-        let seed_softness = self.model.radial_softness(seed_axial);
-        let guess = if seed_softness >= MAX_SOFTNESS - 1e-9 {
-            (lo, hi)
-        } else {
-            let guess_k = self.model.tan_half_angle * (1.0 + seed_softness);
-            let guess_k2 = guess_k * guess_k;
-            let qa = self.r_perp2 - guess_k2 * self.r_ax * self.r_ax;
-            let qb = 2.0 * (self.w_dot_r - guess_k2 * self.w_ax * self.r_ax);
-            let qc = self.w_perp2 - guess_k2 * self.w_ax * self.w_ax;
-            cone_ray_interval(qa, qb, qc, self.w_ax, self.r_ax)
-                .map(|(g0, g1)| (g0.clamp(lo, hi), g1.clamp(lo, hi)))
-                .unwrap_or((lo, hi))
-        };
-        let left = self.boundary_between(lo, seed, guess.0);
-        let right = self.boundary_between(hi, seed, guess.1);
-        if left.is_finite() && right.is_finite() && right > left {
-            Some((left, right))
-        } else {
-            None
         }
     }
 }
@@ -2053,15 +1732,17 @@ fn srgb(r: u8, g: u8, b: u8) -> [f64; 3] {
     openlight_app::Rgb::from_bytes([r, g, b]).to_linear()
 }
 
+/// Edge brightness inside the fixed cone. A focused edge stays hard at the
+/// cone boundary; a defocused edge fades smoothly inward from that boundary.
+/// The boundary itself never moves, so every beam side is straight.
 fn edge_profile(radius: f64, softness: f64) -> f64 {
-    let outer = 1.0 + softness;
     let inner = (1.0 - softness).max(0.0);
-    if radius >= outer {
+    if radius >= 1.0 {
         0.0
     } else if radius <= inner {
         1.0
     } else {
-        let t = ((outer - radius) / (outer - inner)).clamp(0.0, 1.0);
+        let t = ((1.0 - radius) / (1.0 - inner)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
 }
@@ -2844,7 +2525,7 @@ mod tests {
     }
 
     #[test]
-    fn beam_hull_contains_the_dense_smooth_outer_envelope() {
+    fn beam_hull_contains_the_straight_cone_envelope() {
         let mut tilted = fixture(1, (0.0, 1.0, 3.5), Rgb::new(1.0, 1.0, 1.0), 50.0);
         tilted.tilt_degrees = 20.0;
         tilted.focus = Some(0.0);
@@ -2865,13 +2546,17 @@ mod tests {
             "the hull continues to the far floor edge: end {end} vs centre {}",
             model.end_distance()
         );
-        for quality in [HULL_NORMAL, HULL_MEDIUM, HULL_COARSE] {
-            let hull = shaft_hull(model, &projection, quality).expect("beam is on screen");
+        for segments in [
+            HULL_NORMAL_SEGMENTS,
+            HULL_MEDIUM_SEGMENTS,
+            HULL_COARSE_SEGMENTS,
+        ] {
+            let hull = shaft_hull(model, &projection, segments).expect("beam is on screen");
             let spans = hull_spans(&hull, 120, 90).expect("beam has spans");
             let mut checked = 0;
             for axial_step in 1..=30 {
                 let axial = end * axial_step as f64 / 30.0;
-                let outer = axial * model.tan_half_angle * (1.0 + model.radial_softness(axial));
+                let outer = axial * model.tan_half_angle;
                 let centre = model.apex + model.direction * axial;
                 for angle_step in 0..60 {
                     let angle = std::f64::consts::TAU * angle_step as f64 / 60.0;
@@ -2902,47 +2587,23 @@ mod tests {
         }
     }
 
-    fn soft_floor_boundary_point(model: BeamModel, angle: f64) -> Option<Vec3> {
-        let mut radial_factor = 1.0 + MAX_SOFTNESS;
-        for _ in 0..16 {
-            let tan_radius = model.tan_half_angle * radial_factor;
-            let offset = model.tangent * (angle.cos() * tan_radius)
-                + model.bitangent * (angle.sin() * tan_radius);
-            let direction = (model.direction + offset).normalized()?;
-            if direction.z >= -1e-6 {
-                return None;
-            }
-            let distance = model.apex.z / -direction.z;
-            if !distance.is_finite() || distance <= 0.0 || distance > BEAM_REACH {
-                return None;
-            }
-            let axial = direction.dot(model.direction) * distance;
-            if axial <= 0.0 || axial > BEAM_REACH {
-                return None;
-            }
-            let next = 1.0 + model.radial_softness(axial);
-            let change = (next - radial_factor).abs();
-            radial_factor = next;
-            if change < 1e-8 {
-                break;
-            }
+    #[test]
+    fn defocus_softens_the_edge_inward_without_moving_the_cone_boundary() {
+        for softness in [0.02, 0.25, 0.9] {
+            assert_eq!(edge_profile(1.0, softness), 0.0);
+            assert_eq!(edge_profile(1.05, softness), 0.0);
+            assert_eq!(edge_profile(0.0, softness), 1.0);
         }
-        let tan_radius = model.tan_half_angle * radial_factor;
-        let offset = model.tangent * (angle.cos() * tan_radius)
-            + model.bitangent * (angle.sin() * tan_radius);
-        let direction = (model.direction + offset).normalized()?;
-        if direction.z >= -1e-6 {
-            return None;
-        }
-        let distance = model.apex.z / -direction.z;
-        if !distance.is_finite() || distance <= 0.0 || distance > BEAM_REACH {
-            return None;
-        }
-        Some(model.apex + direction * distance)
+        let hard_edge_near_boundary = edge_profile(0.95, 0.02);
+        let soft_edge_near_boundary = edge_profile(0.95, 0.9);
+        let soft_edge_middle = edge_profile(0.5, 0.9);
+        assert!(hard_edge_near_boundary > 0.99);
+        assert!(soft_edge_near_boundary < 0.05);
+        assert!(soft_edge_middle > soft_edge_near_boundary + 0.3);
     }
 
     #[test]
-    fn floor_pool_hull_contains_the_soft_halo_boundary() {
+    fn floor_pool_hull_contains_the_cone_boundary() {
         let cases = [
             beam_model(
                 Vec3::new(0.0, 0.0, 5.0),
@@ -2976,21 +2637,24 @@ mod tests {
             let floor_hit = model.floor_hit.expect("closed pool reaches the floor");
             let camera = looking_at(floor_hit + Vec3::new(3.0, -8.0, 6.0), floor_hit);
             let projection = Projection::new(camera, 320, 240);
-            for quality in [HULL_NORMAL, HULL_MEDIUM, HULL_COARSE] {
-                let hull = floor_pool_hull(model, &projection, quality)
+            for segments in [
+                HULL_NORMAL_SEGMENTS,
+                HULL_MEDIUM_SEGMENTS,
+                HULL_COARSE_SEGMENTS,
+            ] {
+                let hull = floor_pool_hull(model, &projection, segments)
                     .unwrap_or_else(|| panic!("case {case}: closed floor pool"));
                 let mut checked = 0;
                 for index in 0..72 {
                     let angle = std::f64::consts::TAU * index as f64 / 72.0;
-                    let Some(point) = soft_floor_boundary_point(model, angle) else {
+                    let Some(point) = model.edge_floor_hit(angle) else {
                         continue;
                     };
                     if let Some((sx, sy)) = projection.project_normalized(point) {
                         if (-0.05..=1.05).contains(&sx) && (-0.05..=1.05).contains(&sy) {
                             assert!(
                                 point_in_convex_polygon(&hull.points, (sx, sy)),
-                                "case {case} quality {} soft floor boundary point {index} escapes the pool hull",
-                                quality.floor_segments
+                                "case {case} segments {segments} floor boundary point {index} escapes the pool hull",
                             );
                             checked += 1;
                         }
@@ -3004,295 +2668,11 @@ mod tests {
         }
     }
 
-    fn ray_support_for(
-        model: BeamModel,
-        origin: Vec3,
-        ray: Vec3,
-    ) -> Option<(RaySupport, (f64, f64))> {
-        let direction = model.direction;
-        let w = origin - model.apex;
-        let w_ax = w.dot(direction);
-        let w_perp = w - direction * w_ax;
-        let w_perp2 = w_perp.dot(w_perp);
-        let k2 = model.tan_half_angle * model.tan_half_angle;
-        let r_ax = ray.dot(direction);
-        let r_perp = ray - direction * r_ax;
-        let r_perp2 = r_perp.dot(r_perp);
-        let w_dot_r = w_perp.dot(r_perp);
-        let outer_k = model.tan_half_angle * OUTER_SUPPORT_FACTOR;
-        let outer_k2 = outer_k * outer_k;
-        let qa = r_perp2 - outer_k2 * r_ax * r_ax;
-        let qb = 2.0 * (w_dot_r - outer_k2 * w_ax * r_ax);
-        let qc = w_perp2 - outer_k2 * w_ax * w_ax;
-        let outer = cone_ray_interval(qa, qb, qc, w_ax, r_ax)?;
-        let support = RaySupport {
-            model,
-            w_ax,
-            r_ax,
-            w_perp2,
-            w_dot_r,
-            r_perp2,
-            k2,
-        };
-        Some((support, outer))
-    }
-
-    fn bisect_support_root(support: RaySupport, positive: f64, negative: f64) -> f64 {
-        let mut out = positive;
-        let mut inn = negative;
-        for _ in 0..24 {
-            let mid = 0.5 * (out + inn);
-            if support.margin(mid) > 0.0 {
-                out = mid;
-            } else {
-                inn = mid;
-            }
-        }
-        0.5 * (out + inn)
-    }
-
-    fn check_ray_support(model: BeamModel, origin: Vec3, ray: Vec3, label: &str) -> bool {
-        let Some((support, outer)) = ray_support_for(model, origin, ray) else {
-            return false;
-        };
-        let fast = support.interval(outer);
-        const PROBES: usize = 512;
-        let mut prev_margin = support.margin(outer.0);
-        let mut first_bracket = (prev_margin <= 0.0).then_some((outer.0, outer.0));
-        let mut last_inside: Option<f64> = (prev_margin <= 0.0).then_some(outer.0);
-        let mut last_outside: Option<f64> = None;
-        let mut any_negative = prev_margin <= 0.0;
-        if any_negative {
-            if let Some((left, right)) = fast {
-                assert!(
-                    left - 5e-3 <= outer.0 && outer.0 <= right + 5e-3,
-                    "{label}: clipped support start at {:.3} vs {:.3}",
-                    outer.0,
-                    left
-                );
-            }
-        }
-        let mut prev_t = outer.0;
-        for probe in 1..=PROBES {
-            let t = outer.0 + (outer.1 - outer.0) * probe as f64 / PROBES as f64;
-            let margin = support.margin(t);
-            if margin <= 0.0 {
-                any_negative = true;
-                if let Some((left, right)) = fast {
-                    assert!(
-                        left - 5e-3 <= t && t <= right + 5e-3,
-                        "{label}: t={t:.3} outside solver ({left:.3}..{right:.3}) outer={outer:?}"
-                    );
-                }
-                if prev_margin > 0.0 {
-                    if first_bracket.is_none() {
-                        first_bracket = Some((prev_t, t));
-                    }
-                    last_inside = Some(t);
-                    last_outside = None;
-                } else {
-                    last_inside = Some(t);
-                }
-            } else if prev_margin <= 0.0 {
-                last_outside = Some(t);
-            }
-            prev_margin = margin;
-            prev_t = t;
-        }
-        if !any_negative {
-            if let Some((left, right)) = fast {
-                assert!(
-                    support.margin(0.5 * (left + right)) <= 0.0,
-                    "{label}: solver found an empty interval"
-                );
-            }
-            return false;
-        }
-        let fast = fast.unwrap_or_else(|| panic!("{label}: missed support on {outer:?}"));
-        let end_margin = support.margin(outer.1);
-        let left = if support.margin(outer.0) <= 0.0 {
-            outer.0
-        } else {
-            let (out, inn) = first_bracket.expect("first negative sample has a bracket");
-            bisect_support_root(support, out, inn)
-        };
-        let right = if end_margin <= 0.0 {
-            outer.1
-        } else {
-            let inn = last_inside.expect("last negative sample");
-            let out = last_outside.expect("last negative sample has an exit bracket");
-            bisect_support_root(support, out, inn)
-        };
-        let tolerance = 5e-3;
-        assert!(
-            fast.0 <= left + tolerance && fast.1 >= right - tolerance,
-            "{label}: solver ({:.4}..{:.4}) does not cover support ({left:.4}..{right:.4}) outer={outer:?}",
-            fast.0,
-            fast.1
-        );
-        let span = (right - left).max(0.05);
-        assert!(
-            (left - fast.0).abs() <= 0.005 + 0.02 * span
-                && (fast.1 - right).abs() <= 0.005 + 0.02 * span,
-            "{label}: solver ({:.4}..{:.4}) differs from support ({left:.4}..{right:.4}) outer={outer:?}",
-            fast.0,
-            fast.1
-        );
-        true
-    }
-
     fn looking_at(position: Vec3, target: Vec3) -> Camera {
         let dir = (target - position).normalized().unwrap();
         let yaw = dir.x.atan2(dir.y).to_degrees();
         let pitch = dir.z.asin().to_degrees();
         Camera::new(position, yaw, pitch)
-    }
-
-    #[test]
-    fn soft_support_is_conservative_and_tight_across_beam_types() {
-        let vertical = beam_model(
-            Vec3::new(0.0, 0.0, 5.0),
-            0.0,
-            0.0,
-            24.0,
-            Some(0.0),
-            BeamOptics::default(),
-        )
-        .unwrap();
-        let optics = BeamOptics {
-            focus_near_m: 1.0,
-            focus_far_m: 30.0,
-            aperture_m: 0.08,
-        };
-        let focus_level = optics.focus_level_for_distance(1.75, 58.4);
-        let shallow = beam_model(
-            Vec3::new(0.0, 0.0, 10.0),
-            15.0,
-            75.0,
-            58.4,
-            Some(focus_level),
-            optics,
-        )
-        .unwrap();
-        let narrow = beam_model(
-            Vec3::new(0.0, 0.0, 5.0),
-            0.0,
-            15.0,
-            1.5,
-            Some(0.6),
-            BeamOptics::default(),
-        )
-        .unwrap();
-        let tilted_wide = beam_model(
-            Vec3::new(0.0, 1.0, 3.5),
-            0.0,
-            20.0,
-            50.0,
-            Some(0.0),
-            BeamOptics::default(),
-        )
-        .unwrap();
-        let close = beam_model(
-            Vec3::new(0.0, 0.0, 5.0),
-            0.0,
-            0.0,
-            40.0,
-            Some(0.0),
-            BeamOptics::default(),
-        )
-        .unwrap();
-        let wide_target = shallow.apex + shallow.direction * 5.0;
-        let narrow_target = narrow.apex + narrow.direction * 3.0;
-        let wide_mid = tilted_wide.apex + tilted_wide.direction * 2.5;
-        let close_target = close.apex + close.direction * 2.0;
-        let scenarios = [
-            (
-                "vertical defocused",
-                vertical,
-                Camera::new(Vec3::new(0.0, -11.0, 2.5), 0.0, 0.0),
-            ),
-            (
-                "near-horizontal wide",
-                shallow,
-                looking_at(Vec3::new(-2.59, 7.02, 16.72), wide_target),
-            ),
-            (
-                "narrow focused",
-                narrow,
-                looking_at(narrow_target + Vec3::new(1.5, -2.0, 0.8), narrow_target),
-            ),
-            (
-                "tilted wide",
-                tilted_wide,
-                looking_at(Vec3::new(2.5, -4.0, 3.0), wide_mid),
-            ),
-            (
-                "camera near beam",
-                close,
-                looking_at(close_target + Vec3::new(0.8, -1.2, 0.4), close_target),
-            ),
-        ];
-        let mut checked = 0;
-        for (label, model, camera) in scenarios {
-            let (width, height) = (112usize, 80usize);
-            let projection = Projection::new(camera, width, height);
-            for py in (0..height).step_by(4) {
-                for px in (0..width).step_by(4) {
-                    let ray = projection.row_ray(px, py);
-                    if check_ray_support(model, projection.origin, ray, label) {
-                        checked += 1;
-                    }
-                }
-            }
-        }
-        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut unit = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 11) as f64 / (1u64 << 53) as f64
-        };
-        for case in 0..16 {
-            let position = Vec3::new(
-                (unit() - 0.5) * 8.0,
-                (unit() - 0.5) * 8.0,
-                2.0 + unit() * 10.0,
-            );
-            let pan = unit() * 360.0;
-            let tilt = -10.0 + unit() * 98.0;
-            let beam = 2.0 + unit() * 78.0;
-            let optics = BeamOptics {
-                focus_near_m: 0.5 + unit() * 2.0,
-                focus_far_m: 20.0 + unit() * 30.0,
-                aperture_m: 0.03 + unit() * 0.12,
-            };
-            let focus = if case % 3 != 0 { Some(unit()) } else { None };
-            let Some(model) = beam_model(position, pan, tilt, beam, focus, optics) else {
-                continue;
-            };
-            let target = model.apex + model.direction * (2.0 + unit() * 8.0);
-            let offset = Vec3::new(
-                (unit() - 0.5) * 16.0,
-                (unit() - 0.5) * 16.0,
-                unit() * 8.0 - 1.0,
-            );
-            let camera = looking_at(target + offset, target);
-            let (width, height) = (64usize, 48usize);
-            let projection = Projection::new(camera, width, height);
-            let label = format!("random beam {case}");
-            for py in (0..height).step_by(6) {
-                for px in (0..width).step_by(6) {
-                    let ray = projection.row_ray(px, py);
-                    if check_ray_support(model, projection.origin, ray, &label) {
-                        checked += 1;
-                    }
-                }
-            }
-        }
-        assert!(
-            checked > 300,
-            "enough support rays checked across beams: {checked}"
-        );
     }
 
     fn screen_pixel(
@@ -3310,7 +2690,7 @@ mod tests {
     }
 
     #[test]
-    fn soft_halo_is_rendered_outside_the_hard_cone_in_shaft_and_pool() {
+    fn defocused_edge_fades_inside_the_fixed_cone_in_shaft_and_pool() {
         let mut defocused = fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 24.0);
         defocused.focus = Some(0.0);
         let model = beam_model(
@@ -3337,33 +2717,28 @@ mod tests {
             "mid-height is clearly defocused: {softness}"
         );
         let radius = axial * model.tan_half_angle;
-        let halo = screen_pixel(
+        let soft_edge = screen_pixel(
             camera,
-            Vec3::new(radius * (1.0 + 0.5 * softness), 0.0, 2.5),
+            Vec3::new(radius * (1.0 - 0.5 * softness), 0.0, 2.5),
             width,
             height,
         )
-        .expect("shaft halo is on screen");
-        let outside = screen_pixel(
-            camera,
-            Vec3::new(radius * (1.0 + softness + 0.12), 0.0, 2.5),
-            width,
-            height,
-        )
-        .expect("outside point is on screen");
-        let halo_gain =
-            brightness(image.pixel(halo.0, halo.1)) - brightness(dark_image.pixel(halo.0, halo.1));
+        .expect("shaft soft edge is on screen");
+        let outside = screen_pixel(camera, Vec3::new(radius * 1.12, 0.0, 2.5), width, height)
+            .expect("outside point is on screen");
+        let soft_edge_gain = brightness(image.pixel(soft_edge.0, soft_edge.1))
+            - brightness(dark_image.pixel(soft_edge.0, soft_edge.1));
         assert!(
-            halo_gain > 5.0,
-            "the shaft has light outside the hard cone: gain {halo_gain}"
+            soft_edge_gain > 5.0,
+            "the shaft soft edge fades inside the cone: gain {soft_edge_gain}"
         );
         assert_eq!(
             image.pixel(outside.0, outside.1),
             dark_image.pixel(outside.0, outside.1),
-            "the shaft stays dark outside its soft support"
+            "the shaft stays dark outside the fixed cone"
         );
 
-        // Straight overhead: the pool also has a halo outside the hard cone.
+        // Straight overhead: the pool softens inside the same fixed cone.
         let (floor_width, floor_height) = (240usize, 240usize);
         let floor_camera = Camera::new(Vec3::new(0.0, 0.0, 12.0), 0.0, -89.0);
         let floor_image = render_scene(
@@ -3384,30 +2759,202 @@ mod tests {
             "the pool is clearly defocused: {floor_softness}"
         );
         let floor_radius = 5.0 * model.tan_half_angle;
-        let floor_halo = screen_pixel(
+        let floor_soft_edge = screen_pixel(
             floor_camera,
-            Vec3::new(floor_radius * (1.0 + 0.5 * floor_softness), 0.0, 0.0),
+            Vec3::new(floor_radius * (1.0 - 0.5 * floor_softness), 0.0, 0.0),
             floor_width,
             floor_height,
         )
-        .expect("floor halo is on screen");
+        .expect("floor soft edge is on screen");
         let floor_outside = screen_pixel(
             floor_camera,
-            Vec3::new(floor_radius * (1.0 + floor_softness + 0.12), 0.0, 0.0),
+            Vec3::new(floor_radius * 1.12, 0.0, 0.0),
             floor_width,
             floor_height,
         )
         .expect("outside floor point is on screen");
-        let floor_halo_gain = brightness(floor_image.pixel(floor_halo.0, floor_halo.1))
-            - brightness(floor_dark.pixel(floor_halo.0, floor_halo.1));
+        let floor_soft_edge_gain =
+            brightness(floor_image.pixel(floor_soft_edge.0, floor_soft_edge.1))
+                - brightness(floor_dark.pixel(floor_soft_edge.0, floor_soft_edge.1));
         assert!(
-            floor_halo_gain > 5.0,
-            "the floor pool has soft light outside the hard cone: gain {floor_halo_gain}"
+            floor_soft_edge_gain > 5.0,
+            "the floor pool soft edge fades inside the cone: gain {floor_soft_edge_gain}"
         );
         assert_eq!(
             floor_image.pixel(floor_outside.0, floor_outside.1),
             floor_dark.pixel(floor_outside.0, floor_outside.1),
-            "the floor stays dark outside its soft support"
+            "the floor stays dark outside the fixed cone"
+        );
+    }
+
+    fn polygon_horizontal_span(points: &[(f64, f64)], y: f64) -> Option<(f64, f64)> {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for index in 0..points.len() {
+            let a = points[index];
+            let b = points[(index + 1) % points.len()];
+            let crosses = (a.1 <= y && b.1 > y) || (b.1 <= y && a.1 > y);
+            if crosses {
+                let t = (y - a.1) / (b.1 - a.1);
+                let x = a.0 + (b.0 - a.0) * t;
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
+    }
+
+    fn light_gain(image: &LightImage, dark: &LightImage, x: i64, y: usize) -> f64 {
+        if x < 0 || x >= image.width as i64 {
+            return 0.0;
+        }
+        brightness(image.pixel(x as usize, y)) - brightness(dark.pixel(x as usize, y))
+    }
+
+    #[test]
+    fn straight_shaft_support_holds_for_vertical_and_tilted_beams_at_every_focus() {
+        let width = 360usize;
+        let height = 240usize;
+        let white = Rgb::new(1.0, 1.0, 1.0);
+        let cameras = [
+            (
+                0.0,
+                0.0,
+                24.0,
+                Camera::new(Vec3::new(0.0, -12.0, 2.5), 0.0, 0.0),
+            ),
+            (
+                0.0,
+                25.0,
+                30.0,
+                looking_at(Vec3::new(6.0, -7.0, 5.0), Vec3::new(0.0, 1.2, 2.2)),
+            ),
+        ];
+        let mut checked_rows = 0;
+        for focus in [0.0, 0.5, 1.0] {
+            for (case, (pan, tilt, beam_degrees, camera)) in cameras.into_iter().enumerate() {
+                let mut lit = fixture(1, (0.0, 0.0, 5.0), white, beam_degrees);
+                lit.pan_degrees = pan;
+                lit.tilt_degrees = tilt;
+                lit.focus = Some(focus);
+                let mut dark = lit.clone();
+                dark.dimmer = 0.0;
+                let image = render_scene(std::slice::from_ref(&lit), camera, width, height);
+                let dark_image = render_scene(std::slice::from_ref(&dark), camera, width, height);
+                let model = beam_model(
+                    Vec3::new(0.0, 0.0, 5.0),
+                    pan,
+                    tilt,
+                    beam_degrees,
+                    Some(focus),
+                    BeamOptics::default(),
+                )
+                .unwrap();
+                let projection = Projection::new(camera, width, height);
+                let apex = projection
+                    .project_normalized(model.apex)
+                    .expect("the apex is on screen");
+                let mut points = vec![apex];
+                for edge in model.floor_footprint(128) {
+                    if let Some(point) = projection.project_normalized(edge) {
+                        points.push(point);
+                    }
+                }
+                let hull = convex_hull(&mut points);
+                let min_y = hull
+                    .iter()
+                    .map(|point| point.1)
+                    .fold(f64::INFINITY, f64::min);
+                let max_y = hull
+                    .iter()
+                    .map(|point| point.1)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                assert!(max_y > min_y + 0.1, "case {case}: beam is visible");
+                let mut case_rows = 0;
+                for step in 2..=8 {
+                    let row_fraction = min_y + (max_y - min_y) * step as f64 / 10.0;
+                    let py = ((row_fraction * height as f64) as i64).clamp(0, height as i64 - 1)
+                        as usize;
+                    let yc = (py as f64 + 0.5) / height as f64;
+                    let Some((lo, hi)) = polygon_horizontal_span(&hull, yc) else {
+                        continue;
+                    };
+                    let x0 = (lo * width as f64).ceil() as i64;
+                    let x1 = (hi * width as f64).floor() as i64;
+                    if x1 - x0 < 12 {
+                        continue;
+                    }
+                    for x in 0..x0 - 3 {
+                        assert!(
+                            light_gain(&image, &dark_image, x, py) <= 0.5,
+                            "case {case} focus {focus} row {py}: light outside left edge at {x} vs {x0}"
+                        );
+                    }
+                    for x in x1 + 4..width as i64 {
+                        assert!(
+                            light_gain(&image, &dark_image, x, py) <= 0.5,
+                            "case {case} focus {focus} row {py}: light outside right edge at {x} vs {x1}"
+                        );
+                    }
+                    let left_inside = light_gain(&image, &dark_image, x0 + 4, py);
+                    let right_inside = light_gain(&image, &dark_image, x1 - 4, py);
+                    assert!(
+                        left_inside > 1.0 && right_inside > 1.0,
+                        "case {case} focus {focus} row {py}: beam does not reach the straight edge: {left_inside} / {right_inside}"
+                    );
+                    case_rows += 1;
+                    checked_rows += 1;
+                }
+                assert!(
+                    case_rows >= 3,
+                    "case {case} focus {focus}: checked only {case_rows} rows"
+                );
+            }
+        }
+        assert!(
+            checked_rows >= 18,
+            "checked only {checked_rows} beam rows across both cameras"
+        );
+    }
+
+    #[test]
+    fn shallow_beam_with_an_open_floor_cone_still_lights_the_floor() {
+        let mut beam = fixture(1, (0.0, 0.0, 4.0), Rgb::new(1.0, 1.0, 1.0), 60.0);
+        beam.tilt_degrees = 65.0;
+        let model = beam_model(
+            Vec3::new(0.0, 0.0, 4.0),
+            0.0,
+            65.0,
+            60.0,
+            Some(0.0),
+            BeamOptics::default(),
+        )
+        .unwrap();
+        let floor_hit = model.floor_hit.expect("the beam axis reaches the floor");
+        let camera = looking_at(Vec3::new(7.0, -6.0, 5.0), Vec3::new(0.0, 3.0, 1.5));
+        let (width, height) = (360usize, 240usize);
+        let projection = Projection::new(camera, width, height);
+        assert!(
+            floor_pool_hull(model, &projection, HULL_NORMAL_SEGMENTS).is_none(),
+            "an upward edge ray makes the floor conic open"
+        );
+        let shaft = shaft_hull(model, &projection, HULL_NORMAL_SEGMENTS).expect("shaft hull");
+        assert!(hull_spans(&shaft, width, height).is_some());
+        let mut dark = beam.clone();
+        dark.dimmer = 0.0;
+        let image = render_scene(&[beam], camera, width, height);
+        let dark_image = render_scene(&[dark], camera, width, height);
+        let viewport = Viewport::new(0.0, 0.0, width as f32, height as f32);
+        let point = camera
+            .project(floor_hit, viewport)
+            .expect("the floor hit is on screen");
+        let x = point.x.round() as i64;
+        let y = point.y.round() as i64;
+        assert!((0..width as i64).contains(&x) && (0..height as i64).contains(&y));
+        let gain = light_gain(&image, &dark_image, x, y as usize);
+        assert!(
+            gain > 5.0,
+            "the open-cone fallback still lights the floor: gain {gain}"
         );
     }
 

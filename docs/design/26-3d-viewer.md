@@ -7,11 +7,12 @@ cameras. The light-rendering rebuild replaced the alpha-blended triangle
 painter with a depth-correct additive software renderer, added Focus and gobo
 optics, gave Focus distance and Zoom coupling with a separate gobo focal plane,
 made the floor grid thin and quiet at full display resolution, and made every
-additive colour channel default to 100 %. The beam pass now gives shafts and
-floor pools one exact soft outer support, integrates shafts with Gauss-Legendre
-depth samples, and uses conservative smooth hulls so wide and tilted beams have
-no polygon clipping or truncated floor edges. Visual display testing on a
-machine with a display is still required.
+additive colour channel default to 100 %. The beam pass uses one fixed straight
+cone from fixture to floor: Focus softens the edge inward from the same cone
+boundary in shafts and floor pools, shafts integrate with Gauss-Legendre depth
+samples, and conservative smooth hulls keep wide and tilted beams free of
+polygon clipping or truncated floor edges. Visual display testing on a machine
+with a display is still required.
 
 ## Problem
 
@@ -65,7 +66,9 @@ Fixture profiles gain optional Focus optics and gobo patterns:
   map the channel logarithmically through the near/far distance range. The
   focused distance depends on the surface distance and on Zoom: narrower beams
   focus farther and wider beams focus closer. Blur is symmetric around the focal
-  plane and grows with aperture and distance from focus. A gobo has its own
+  plane and grows with aperture and distance from focus. The cone boundary is
+  fixed, and blur fades inward from it, so the beam stays straight through
+  focus. A gobo has its own
   focal plane behind the beam focal plane, so the same Focus setting can give a
   sharp beam edge and a soft gobo, or the reverse.
 
@@ -186,27 +189,25 @@ crisp in egui; the image clips strictly to the pane rectangle.
    (20, 24, 31), and a short 0.24 m origin cross in (20, 31, 26).
 2. **Surface light.** For floor and body hits, the shared cone test supplies
    axial distance and normalized radius. Exact beam/floor and beam/body hits use
-   the same cone, beam-edge softness, gobo plane blur and gobo mask as the shaft,
-   and the shaft integrates the identical soft support envelope
-   `radial <= 1 + radial_softness(axial)`.
+   the same fixed cone, inward edge softness, gobo plane blur and gobo mask as
+   the shaft. Edge brightness is full inside `1 - softness`, fades smoothly to
+   zero at radius 1 and is zero outside, so the shaft and floor pool meet on the
+   same straight boundary.
    Floor pools and body-surface lighting stay at full display resolution up to
    256 lit beams. Above 256 beams, floor pools use a scaled surface-light buffer
    (0.34, 0.22 and 0.12 linear scale) added back with bilinear filtering, and
    fixture bodies keep their solid base shading without extra body-surface
    light.
-3. **Volumetric light.** View rays are tested analytically against the
-   conservative outer soft cone, then tightened to the exact support boundary
-   `radial <= 1 + radial_softness(axial)` with safeguarded Newton-bisection
-   inside a guaranteed outer-cone bracket; a probe grid and golden-section seed
-   search catch narrow or off-centre softness lobes. The chord is clipped to
-   the first solid hit and integrated with Gauss-Legendre quadrature: 6, 5, 3,
-   2 or 1 depth samples for up to 4, 16, 64, 256 or more beams. Shaft hulls are
-   only conservative screen bounds; their dense circumscribed rings contain the
-   smooth soft envelope, including the far floor crossing of the upper cone
-   edge for tilted beams. The soft shaft buffer uses an adaptive scale: 1.0 up
-   to 4 beams, 0.75 to 16, 0.32 to 64, 0.22 to 256, 0.13 to 1 024, 0.09 to 2 048
-   and 0.05 above that. It is bilinearly upsampled into the full-resolution
-   surface and solid image.
+3. **Volumetric light.** View rays are intersected analytically with the fixed
+   geometric cone `radial <= 1`. There is no expanding soft support or curved
+   beam envelope. The chord is clipped to the first solid hit and integrated
+   with Gauss-Legendre quadrature using the shared edge profile: 6, 5, 3, 2 or 1
+   depth samples for up to 4, 16, 64, 256 or more beams. Shaft hulls are only
+   conservative screen bounds: the apex plus one circumscribed end ring,
+   extended to the far floor crossing of the upper cone edge for tilted beams.
+   The soft shaft buffer uses an adaptive scale: 1.0 up to 4 beams, 0.75 to 16,
+   0.32 to 64, 0.22 to 256, 0.13 to 1 024, 0.09 to 2 048 and 0.05 above that.
+   It is bilinearly upsampled into the full-resolution surface and solid image.
 4. **Gobos.** Procedural masks are cached by ID. Each mask stores 33 pre-blurred
    levels, from a crisp 256-pixel mask down to a soft 16-pixel level, built once
    from a cached nine-tap disk table. The blur ladder is fine enough that a
@@ -244,10 +245,10 @@ are global `OnceLock` caches.
   standard-library threads (at most 8) writing directly into preallocated
   buffers. Beam hulls, floor-pool spans and volume spans are also prepared in
   parallel. Hulls are conservative screen bounds only: 48, 24 or 12 circumscribed
-  ring samples with near-apex rings, extending to the far floor crossing of the
-  upper soft cone edge for tilted beams. Lower-polygon hulls are used only for
-  rigs over 256 and 1 024 fixtures; analytic ray support tests, not hull edges,
-  decide the smooth visible outline. Unnormalised rays remove a square root per
+  end-ring samples after the apex, extending to the far floor crossing of the
+  upper cone edge for tilted beams. Lower-polygon hulls are used only for rigs
+  over 256 and 1 024 fixtures; the analytic cone test, not hull edges, decides
+  the smooth visible outline. Unnormalised rays remove a square root per
   pixel, empty sky rows bypass tone mapping, and small tiles or rigs use the
   same code single-threaded.
 - Existing world limits and snapshot cadence stay unchanged. The viewer reads
@@ -259,10 +260,10 @@ at 960 × 675 display tile size, release average frame times were:
 
 | Fixtures | Output / light buffers | Full frame | Light-only (cached solid) |
 |---|---|---|---|
-| 16 | 960 × 675, volume 720 × 506 | ≈162 ms | ≈130 ms |
-| 64 | 960 × 675, volume 307 × 216 | ≈152 ms | ≈127 ms |
-| 500 | 960 × 675, surface 326 × 230, volume 125 × 88 | ≈175 ms | ≈144 ms |
-| 4 096 | 960 × 675, surface 115 × 81, volume 48 × 34 | ≈277 ms | ≈226 ms |
+| 16 | 960 × 675, volume 720 × 506 | ≈118 ms | ≈84 ms |
+| 64 | 960 × 675, volume 307 × 216 | ≈105 ms | ≈76 ms |
+| 500 | 960 × 675, surface 326 × 230, volume 125 × 88 | ≈108 ms | ≈83 ms |
+| 4 096 | 960 × 675, surface 115 × 81, volume 48 × 34 | ≈154 ms | ≈105 ms |
 
 The 16- and 64-fixture cases render every floor pool, body and solid at full
 display resolution while their soft shafts use adaptive buffers; the 500- and
@@ -292,13 +293,16 @@ snapshot cadence floors are unchanged.
   patterns.
 - **renderer pixels** — white beam is bright and neutral; coloured beam keeps
   its hue; overlapping beams add brightness; floor pool matches the cone
-  boundary pixel-for-pixel; the soft shaft halo and floor-pool halo both render
-  outside the hard cone and stay dark outside the soft support; dense outer-
-  envelope points stay inside every hull quality tier and its row spans; the
-  bracketed soft support matches a dense reference across vertical, tilted,
-  wide, narrow, near-camera and random beams; the floor-pool hull contains the
-  soft halo boundary for vertical and tilted beams in every quality tier; a
-  16-beam focused shaft edge stays sharper than its defocused edge; gobo
+  boundary pixel-for-pixel; defocused edges fade inside the fixed cone in both
+  the shaft and the floor pool and stay dark outside it; focus softens the edge
+  inward without moving the cone boundary; straight shaft support holds across
+  several rows for vertical and tilted beams at low, middle and high Focus,
+  with no light outside the exact cone; a shallow beam with an upward edge ray
+  still lights the floor through the shaft-hull fallback; dense cone-envelope
+  points stay inside every hull segment tier and its row spans; the floor-pool
+  hull contains the exact cone boundary for vertical and tilted beams in every
+  segment tier; a 16-beam focused shaft edge stays sharper than its defocused
+  edge; gobo
   creates dark and light areas in pool and beam;
   focus distance changes sharpness and the gobo focus differs from the beam
   focus in pixels; a small focus change changes gobo blur continuously; the

@@ -506,30 +506,11 @@ impl BeamModel {
     }
 
     /// Normalised radial softness at a distance. A sharp edge is 2% of the
-    /// beam radius; a defocused edge widens toward the clamp.
+    /// beam radius; a defocused edge widens inward toward the clamp while the
+    /// outer cone boundary stays fixed.
     pub fn radial_softness(self, distance: f64) -> f64 {
-        self.radial_softness_and_slope(distance).0
-    }
-
-    /// Radial edge softness and its derivative with respect to axial distance.
-    /// The renderer uses the same function to solve the exact soft support of
-    /// each shaft ray, so floor pools and shafts cannot diverge.
-    pub(crate) fn radial_softness_and_slope(self, distance: f64) -> (f64, f64) {
-        let distance = distance.max(0.05);
-        let focus = self.focus_distance.max(0.05);
-        let base = 4.0 * self.aperture_m / self.tan_half_angle.max(1e-4);
-        let denominator = distance + focus;
-        let raw = base * (distance - focus).abs() / denominator;
-        let softness = SHARP_EDGE_SOFTNESS + raw;
-        if softness >= MAX_SOFTNESS {
-            (MAX_SOFTNESS, 0.0)
-        } else if raw <= 0.0 {
-            (SHARP_EDGE_SOFTNESS, 0.0)
-        } else {
-            let sign = if distance >= focus { 1.0 } else { -1.0 };
-            let slope = sign * base * 2.0 * focus / (denominator * denominator);
-            (softness, slope)
-        }
+        (SHARP_EDGE_SOFTNESS + self.relative_defocus_at(distance, self.focus_distance))
+            .clamp(SHARP_EDGE_SOFTNESS, MAX_SOFTNESS)
     }
 
     /// Relative gobo blur at a distance, using the gobo focal plane.

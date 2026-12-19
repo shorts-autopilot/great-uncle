@@ -657,17 +657,17 @@ rigs step their floor surface-light buffer and soft volumetric shaft buffer
 down deterministically (0.34/0.22/0.12 linear for surface light and
 0.75/0.32/0.22/0.13/0.09/0.05 for shafts) without dropping beams at the normal
 64-beam limit; body-surface light is computed up to 256 beams and larger rigs
-keep their solid body shading. Shaft rays are tightened to the exact shared
-soft support envelope (`radial <= 1 + radial_softness(axial)`) with safeguarded
-Newton-bisection inside an outer-cone bracket and integrated with Gauss-Legendre
-depth samples, so the shaft halo has the same focused or soft edge as its floor
-pool. Conservative smooth hulls keep wide and tilted beams from clipping or
-showing polygon facets. Beam hulls, spans and row bands render in parallel with
+keep their solid body shading. Shaft rays intersect the fixed geometric cone
+analytically and integrate the shared edge profile with Gauss-Legendre depth
+samples. Focus softens the edge inward from the same cone boundary in the shaft
+and its floor pool, so every beam side stays straight and the two edges match.
+Conservative smooth hulls keep wide and tilted beams from clipping or showing
+polygon facets. Beam hulls, spans and row bands render in parallel with
 scoped standard-library threads. The ignored `measure_light_render_cost`
-benchmark records roughly 162 ms full / 130 ms light-only at 16 fixtures, 152 /
-127 ms at 64, 175 / 144 ms at 500 and 277 / 226 ms at 4 096 on the development
-host (release, 960 × 675 display tile; times vary a few milliseconds between
-runs). While a
+benchmark records roughly 118 ms full / 84 ms light-only at 16 fixtures, 105 /
+76 ms at 64, 108 / 83 ms at 500 and 154 / 105 ms at 4 096 on the development
+host (release, 960 × 675 display tile; times vary by roughly ten milliseconds
+between runs). While a
 viewer is open on a rig over 64 fixtures the desktop takes a rig-only snapshot
 every 50 ms, with the full snapshot still every 250 ms. Each further block of
 512 fixtures adds another 250 ms and 50 ms to those floors, because the rig read
