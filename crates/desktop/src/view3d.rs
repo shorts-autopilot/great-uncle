@@ -425,6 +425,9 @@ pub struct BeamModel {
     /// behind the beam focal plane, so this differs from `focus_distance`.
     pub gobo_focus_distance: f64,
     pub aperture_m: f64,
+    /// Normalised edge softness for the whole beam. Focus sets this once from
+    /// the defocus at the surface, so every edge layer is a fixed set of rays.
+    pub edge_softness: f64,
 }
 
 impl BeamModel {
@@ -477,20 +480,10 @@ impl BeamModel {
         (distance.max(0.05) * self.tan_half_angle).max(0.05)
     }
 
-    /// Relative blur at a distance for one focal plane. It is zero at the
-    /// plane, grows with aperture, and is symmetric in the distance ratio
-    /// on either side of focus. A wider beam has a deeper depth of field.
-    fn relative_defocus_at(self, distance: f64, focus: f64) -> f64 {
-        let distance = distance.max(0.05);
-        let focus = focus.max(0.05);
-        let delta = (distance - focus).abs();
-        let slope = self.tan_half_angle.max(1e-4);
-        (4.0 * self.aperture_m / slope) * delta / (distance + focus)
-    }
-
     fn defocus_at(self, distance: f64, focus: f64) -> f64 {
         let radius = self.radius_at(distance);
-        (self.relative_defocus_at(distance, focus) * radius).min(radius * 0.9)
+        (relative_defocus(distance, focus, self.aperture_m, self.tan_half_angle) * radius)
+            .min(radius * 0.9)
     }
 
     /// Blur radius in metres at a given distance from the lens. It is zero at
@@ -505,18 +498,15 @@ impl BeamModel {
         self.defocus_at(distance, self.gobo_focus_distance)
     }
 
-    /// Normalised radial softness at a distance. A sharp edge is 2% of the
-    /// beam radius; a defocused edge widens inward toward the clamp while the
-    /// outer cone boundary stays fixed.
-    pub fn radial_softness(self, distance: f64) -> f64 {
-        (SHARP_EDGE_SOFTNESS + self.relative_defocus_at(distance, self.focus_distance))
-            .clamp(SHARP_EDGE_SOFTNESS, MAX_SOFTNESS)
-    }
-
     /// Relative gobo blur at a distance, using the gobo focal plane.
     pub fn gobo_softness(self, distance: f64) -> f64 {
-        self.relative_defocus_at(distance, self.gobo_focus_distance)
-            .clamp(0.0, MAX_SOFTNESS)
+        relative_defocus(
+            distance,
+            self.gobo_focus_distance,
+            self.aperture_m,
+            self.tan_half_angle,
+        )
+        .clamp(0.0, MAX_SOFTNESS)
     }
 
     /// Test a point against the cone. Returns axial distance, normalised
@@ -534,6 +524,17 @@ impl BeamModel {
         }
         Some((axial, perpendicular.length() / radius, axial))
     }
+}
+
+/// Relative blur at a distance from one focal plane. It is zero at the plane,
+/// grows with aperture, and is symmetric in the distance ratio on either side
+/// of focus. A wider beam has a deeper depth of field.
+fn relative_defocus(distance: f64, focus: f64, aperture_m: f64, tan_half_angle: f64) -> f64 {
+    let distance = distance.max(0.05);
+    let focus = focus.max(0.05);
+    let delta = (distance - focus).abs();
+    let slope = tan_half_angle.max(1e-4);
+    (4.0 * aperture_m / slope) * delta / (distance + focus)
 }
 
 /// Build one beam model for a fixture. A fixture on or below the floor casts
@@ -580,17 +581,27 @@ pub fn beam_model(
         // A profile with no Focus channel keeps its surface and gobo sharp.
         surface_distance
     };
+    let tan_half_angle = half_angle.tan();
+    let edge_softness = (SHARP_EDGE_SOFTNESS
+        + relative_defocus(
+            surface_distance,
+            focus_distance,
+            optics.aperture_m,
+            tan_half_angle,
+        ))
+    .clamp(SHARP_EDGE_SOFTNESS, MAX_SOFTNESS);
     Some(BeamModel {
         apex: position,
         direction,
         tangent,
         bitangent,
         half_angle,
-        tan_half_angle: half_angle.tan(),
+        tan_half_angle,
         floor_hit,
         focus_distance,
         gobo_focus_distance,
         aperture_m: optics.aperture_m,
+        edge_softness,
     })
 }
 
@@ -1026,27 +1037,30 @@ mod tests {
         let sharp = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, None, optics).unwrap();
         close(sharp.focus_distance, 6.0);
         close(sharp.defocus_metres(6.0), 0.0);
+        close(sharp.edge_softness, SHARP_EDGE_SOFTNESS);
         let focused =
             beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(0.5), optics).unwrap();
         let plane = focused.focus_distance;
         close(focused.defocus_metres(plane), 0.0);
         assert!(focused.defocus_metres(plane * 0.5) > 0.0);
         assert!(focused.defocus_metres(plane * 2.0) > focused.defocus_metres(plane * 1.2));
-        assert!(focused.radial_softness(plane * 2.0) > focused.radial_softness(plane));
         assert!(plane >= optics.focus_near_m && plane <= optics.focus_far_m);
 
         // Both ends of the Focus control soften a surface in the middle of
         // the range; the sharpest point changes with distance and Zoom.
         let near = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(0.0), optics)
             .unwrap()
-            .radial_softness(6.0);
+            .edge_softness;
         let far = beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(1.0), optics)
             .unwrap()
-            .radial_softness(6.0);
+            .edge_softness;
         let best = optics.focus_level_for_distance(6.0, 20.0);
         assert!(best > 0.25 && best < 0.75, "best focus {best}");
-        assert!(focused.radial_softness(6.0) < near && focused.radial_softness(6.0) < far);
+        assert!(focused.edge_softness < near && focused.edge_softness < far);
         assert!(near > 0.5 && far > 0.5, "the ends are soft: {near} / {far}");
+        let on_surface =
+            beam_model(Vec3::new(0.0, 0.0, 6.0), 0.0, 0.0, 20.0, Some(best), optics).unwrap();
+        close(on_surface.edge_softness, SHARP_EDGE_SOFTNESS);
 
         let narrow = optics.focus_level_for_distance(6.0, 10.0);
         let wide = optics.focus_level_for_distance(6.0, 45.0);

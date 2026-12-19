@@ -8,11 +8,12 @@ painter with a depth-correct additive software renderer, added Focus and gobo
 optics, gave Focus distance and Zoom coupling with a separate gobo focal plane,
 made the floor grid thin and quiet at full display resolution, and made every
 additive colour channel default to 100 %. The beam pass uses one fixed straight
-cone from fixture to floor: Focus softens the edge inward from the same cone
-boundary in shafts and floor pools, shafts integrate with Gauss-Legendre depth
-samples, and conservative smooth hulls keep wide and tilted beams free of
-polygon clipping or truncated floor edges. Visual display testing on a machine
-with a display is still required.
+cone from fixture to floor: Focus sets one angular edge softness for the whole
+beam from the surface defocus, so the edge profile stays fixed along straight
+rays from the fixture and shafts match their floor pools at every Focus level.
+Shafts integrate with Gauss-Legendre depth samples, and conservative smooth
+hulls keep wide and tilted beams free of polygon clipping or truncated floor
+edges. Visual display testing on a machine with a display is still required.
 
 ## Problem
 
@@ -65,12 +66,13 @@ Fixture profiles gain optional Focus optics and gobo patterns:
 - Profiles without Focus stay sharp at their surface hit. Profiles with Focus
   map the channel logarithmically through the near/far distance range. The
   focused distance depends on the surface distance and on Zoom: narrower beams
-  focus farther and wider beams focus closer. Blur is symmetric around the focal
-  plane and grows with aperture and distance from focus. The cone boundary is
-  fixed, and blur fades inward from it, so the beam stays straight through
-  focus. A gobo has its own
-  focal plane behind the beam focal plane, so the same Focus setting can give a
-  sharp beam edge and a soft gobo, or the reverse.
+  focus farther and wider beams focus closer. Defocus is symmetric around the
+  focal plane and grows with aperture and distance from focus. The beam edge
+  uses one fixed angular softness set from the defocus at the surface, so it
+  fades inward on straight rays from the fixture and never bends or stalls
+  along the beam. A gobo has its own focal plane behind the beam focal plane,
+  so the same Focus setting can give a sharp beam edge and a soft gobo, or the
+  reverse.
 
 Camera controls are the whole interaction:
 
@@ -168,9 +170,11 @@ from fixture position, pan, tilt, zoom, Focus level, gobo and the floor height:
   plane from the beam focus. Relative defocus is
   `4 * aperture / tan(half_angle) * |D - F| / (D + F)`, so it is symmetric on
   both sides of focus and a wider beam has more depth of field. The beam edge
-  and the gobo image use their own plane: radial edge softness uses the beam
-  focus, gobo blur uses the gobo focus. Without a Focus channel the beam is
-  sharp at its surface hit and the gobo is sharp at its surface distance.
+  and the gobo image use their own plane: edge softness is set once from the
+  defocus at the surface distance, so every ray keeps the same angular edge
+  profile to the floor, while gobo blur uses the gobo focus and changes with
+  distance. Without a Focus channel the beam is sharp at its surface hit and
+  the gobo is sharp at its surface distance.
 - A fixture on or below the floor casts no beam. An upward beam ends in air and
   has no floor pool. Reach is capped at 30 m.
 
@@ -189,19 +193,22 @@ crisp in egui; the image clips strictly to the pane rectangle.
    (20, 24, 31), and a short 0.24 m origin cross in (20, 31, 26).
 2. **Surface light.** For floor and body hits, the shared cone test supplies
    axial distance and normalized radius. Exact beam/floor and beam/body hits use
-   the same fixed cone, inward edge softness, gobo plane blur and gobo mask as
-   the shaft. Edge brightness is full inside `1 - softness`, fades smoothly to
-   zero at radius 1 and is zero outside, so the shaft and floor pool meet on the
-   same straight boundary.
+   the same fixed cone, fixed angular edge softness, gobo plane blur and gobo
+   mask as the shaft. Edge brightness is full inside `1 - softness`, fades
+   smoothly to zero at radius 1 and is zero outside. Because softness does not
+   change along the beam, the edge profile stays fixed along straight rays from
+   the fixture; distance only attenuates brightness, so the shaft and floor pool
+   meet on the same boundary.
    Floor pools and body-surface lighting stay at full display resolution up to
    256 lit beams. Above 256 beams, floor pools use a scaled surface-light buffer
    (0.34, 0.22 and 0.12 linear scale) added back with bilinear filtering, and
    fixture bodies keep their solid base shading without extra body-surface
    light.
 3. **Volumetric light.** View rays are intersected analytically with the fixed
-   geometric cone `radial <= 1`. There is no expanding soft support or curved
-   beam envelope. The chord is clipped to the first solid hit and integrated
-   with Gauss-Legendre quadrature using the shared edge profile: 6, 5, 3, 2 or 1
+   geometric cone `radial <= 1`. There is no expanding soft support, curved
+   beam envelope or distance-dependent edge softness. The chord is clipped to
+   the first solid hit and integrated with Gauss-Legendre quadrature using the
+   shared edge profile: 6, 5, 3, 2 or 1
    depth samples for up to 4, 16, 64, 256 or more beams. Shaft hulls are only
    conservative screen bounds: the apex plus one circumscribed end ring,
    extended to the far floor crossing of the upper cone edge for tilted beams.
@@ -287,17 +294,21 @@ snapshot cadence floors are unchanged.
   `Gobo 3`, and `None` for Open; optics limits come from the profile.
 - **shared geometry** — edge rays and floor footprint agree; shallow beams use
   the real conic footprint; focus is sharp at its plane and softer away; the
-  sharp Focus level moves with surface distance and Zoom; the gobo focal plane
-  is separate from the beam focal plane; zero dimmer or fixtures on/below the
-  floor cast nothing; upward beams have no pool; old gobo names map to fallback
-  patterns.
+  sharp Focus level moves with surface distance and Zoom; Focus sets one edge
+  softness for the whole beam and lands on the sharp minimum when focused at
+  the surface; the gobo focal plane is separate from the beam focal plane; zero
+  dimmer or fixtures on/below the floor cast nothing; upward beams have no
+  pool; old gobo names map to fallback patterns.
 - **renderer pixels** — white beam is bright and neutral; coloured beam keeps
   its hue; overlapping beams add brightness; floor pool matches the cone
   boundary pixel-for-pixel; defocused edges fade inside the fixed cone in both
   the shaft and the floor pool and stay dark outside it; focus softens the edge
-  inward without moving the cone boundary; straight shaft support holds across
-  several rows for vertical and tilted beams at low, middle and high Focus,
-  with no light outside the exact cone; a shallow beam with an upward edge ray
+  inward without moving the cone boundary; every ray keeps one fixed edge
+  profile to the floor; low-Focus shaft edges stay straight from fixture to
+  floor with width scaling by distance instead of stalling; straight shaft
+  support holds across several rows for vertical and tilted beams at low,
+  middle and high Focus, with no light outside the exact cone; a shallow beam
+  with an upward edge ray
   still lights the floor through the shaft-hull fallback; dense cone-envelope
   points stay inside every hull segment tier and its row spans; the floor-pool
   hull contains the exact cone boundary for vertical and tilted beams in every

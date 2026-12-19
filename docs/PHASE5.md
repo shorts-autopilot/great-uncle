@@ -659,10 +659,12 @@ down deterministically (0.34/0.22/0.12 linear for surface light and
 64-beam limit; body-surface light is computed up to 256 beams and larger rigs
 keep their solid body shading. Shaft rays intersect the fixed geometric cone
 analytically and integrate the shared edge profile with Gauss-Legendre depth
-samples. Focus softens the edge inward from the same cone boundary in the shaft
-and its floor pool, so every beam side stays straight and the two edges match.
-Conservative smooth hulls keep wide and tilted beams from clipping or showing
-polygon facets. Beam hulls, spans and row bands render in parallel with
+samples. Focus sets one fixed angular edge softness for the whole beam from the
+defocus at its surface distance, so the edge profile stays fixed along every
+straight ray from the fixture to the floor. The shaft and its floor pool share
+that profile at every Focus level, stay straight and meet exactly. Conservative
+smooth hulls keep wide and tilted beams from clipping or showing polygon
+facets. Beam hulls, spans and row bands render in parallel with
 scoped standard-library threads. The ignored `measure_light_render_cost`
 benchmark records roughly 118 ms full / 84 ms light-only at 16 fixtures, 105 /
 76 ms at 64, 108 / 83 ms at 500 and 154 / 105 ms at 4 096 on the development

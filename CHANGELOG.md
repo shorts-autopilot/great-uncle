@@ -234,18 +234,21 @@ All notable changes to OpenLight are recorded here. The format follows
 ### Fixed
 
 - **3D Viewer beam sides now stay straight from fixture to floor.** Shafts and
-  floor pools share one fixed geometric cone and the same inward edge-softness
-  profile. Focused edges stay hard and defocused edges fade smoothly inside the
-  cone, so the outside boundary never bulges, bends or hits a softness step.
-  Shafts intersect the geometric cone analytically and integrate the shared
-  profile with Gauss-Legendre depth samples. Beam hulls are conservative screen
-  bounds built from the apex and one circumscribed end ring, with full extension
-  to the far floor crossing of the upper cone edge for tilted beams, so wide and
-  tilted beams no longer clip, truncate or show low-polygon facets. Headless
-  tests cover inward defocus, straight shaft support across Focus levels for
-  vertical and tilted beams, the open-cone floor fallback, straight cone hull
-  containment in every segment tier, the exact floor-pool hull boundary and a
-  16-beam focused shaft edge.
+  floor pools share one fixed geometric cone and one fixed angular edge
+  profile. Focus sets that softness once from the defocus at the beam's surface
+  distance instead of changing it along the beam, so the edge fades on fixed
+  straight rays from the fixture. Low-Focus beams no longer widen and
+  then stall into a straight-sided column; they widen evenly to their matching
+  floor pools. Shafts intersect the geometric cone analytically and integrate
+  the shared profile with Gauss-Legendre depth samples. Beam hulls are
+  conservative screen bounds built from the apex and one circumscribed end
+  ring, with full extension to the far floor crossing of the upper cone edge
+  for tilted beams, so wide and tilted beams no longer clip, truncate or show
+  low-polygon facets. Headless tests cover fixed edge profiles along every ray,
+  straight low-Focus shaft edges from fixture to floor, straight shaft support
+  across Focus levels for vertical and tilted beams, the open-cone floor
+  fallback, straight cone hull containment in every segment tier, the exact
+  floor-pool hull boundary and a 16-beam focused shaft edge.
 - The 3D Viewer inside a tile. Projection started at the screen's top-left
   corner instead of the window's, so a window that did not fill the workspace
   drew the stage outside its own body and turned about a centre away from the

@@ -1764,7 +1764,7 @@ fn beam_edge_and_gobo(
         return None;
     }
     let radial = perpendicular.length() / axial_radius;
-    let edge = edge_profile(radial, model.radial_softness(axial));
+    let edge = edge_profile(radial, model.edge_softness);
     if edge <= 0.0 {
         return None;
     }
@@ -2603,6 +2603,44 @@ mod tests {
     }
 
     #[test]
+    fn every_ray_keeps_one_fixed_edge_profile_to_the_floor() {
+        let cases = [(0.0, 0.0, 24.0), (25.0, 20.0, 30.0)];
+        for (pan, tilt, beam_degrees) in cases {
+            let model = beam_model(
+                Vec3::new(0.0, 0.0, 5.0),
+                pan,
+                tilt,
+                beam_degrees,
+                Some(0.0),
+                BeamOptics::default(),
+            )
+            .unwrap();
+            assert!(model.edge_softness > 0.35, "low Focus softens the edge");
+            let end = model.end_distance();
+            let axials = [0.4 * end, 0.65 * end, 0.82 * end, 0.95 * end];
+            for step in 0..8 {
+                let angle = std::f64::consts::TAU * step as f64 / 8.0;
+                for fraction in [0.45, 0.72, 0.9] {
+                    let mut baseline = None;
+                    for axial in axials {
+                        let radius = axial * model.tan_half_angle * fraction;
+                        let perpendicular = model.tangent * (radius * angle.cos())
+                            + model.bitangent * (radius * angle.sin());
+                        let (radial, edge) = beam_edge_and_gobo(model, None, perpendicular, axial)
+                            .expect("ray in beam");
+                        assert!((radial - fraction).abs() < 1e-9, "ray radius is constant");
+                        let first = *baseline.get_or_insert(edge);
+                        assert!(
+                            (edge - first).abs() < 1e-9,
+                            "tilt {tilt} ray {step} at {fraction} changed edge profile at axial {axial}: {edge} vs {first}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn floor_pool_hull_contains_the_cone_boundary() {
         let cases = [
             beam_model(
@@ -2711,7 +2749,7 @@ mod tests {
         let image = render_scene(std::slice::from_ref(&defocused), camera, width, height);
         let dark_image = render_scene(std::slice::from_ref(&dark), camera, width, height);
         let axial = 2.5;
-        let softness = model.radial_softness(axial);
+        let softness = model.edge_softness;
         assert!(
             softness > 0.2,
             "mid-height is clearly defocused: {softness}"
@@ -2753,7 +2791,7 @@ mod tests {
             floor_width,
             floor_height,
         );
-        let floor_softness = model.radial_softness(5.0);
+        let floor_softness = model.edge_softness;
         assert!(
             floor_softness > 0.5,
             "the pool is clearly defocused: {floor_softness}"
@@ -2918,6 +2956,44 @@ mod tests {
     }
 
     #[test]
+    fn low_focus_shaft_edges_stay_straight_from_fixture_to_floor() {
+        let (width, height) = (400usize, 260usize);
+        let camera = Camera::new(Vec3::new(0.0, -7.0, 2.5), 0.0, 0.0);
+        let mut lit = fixture(1, (0.0, 0.0, 5.0), Rgb::new(1.0, 1.0, 1.0), 24.0);
+        lit.focus = Some(0.0);
+        let mut dark = lit.clone();
+        dark.dimmer = 0.0;
+        let image = render_scene(std::slice::from_ref(&lit), camera, width, height);
+        let dark_image = render_scene(std::slice::from_ref(&dark), camera, width, height);
+        let mut ratios = Vec::new();
+        // Start just above the floor pool and climb most of the way to the
+        // fixture, where a distance-varying softness stalled the visible edge.
+        for z in [0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6] {
+            let row = screen_pixel(camera, Vec3::new(0.0, 0.0, z), width, height)
+                .expect("shaft row is on screen")
+                .1;
+            let mut span: Option<(usize, usize)> = None;
+            for x in 0..width {
+                if light_gain(&image, &dark_image, x as i64, row) > 60.0 {
+                    span = Some(match span {
+                        Some((left, _)) => (left, x),
+                        None => (x, x),
+                    });
+                }
+            }
+            let (left, right) = span.expect("shaft row is lit");
+            let beam_width = (right - left + 1) as f64;
+            ratios.push(beam_width / (5.0 - z));
+        }
+        let min = ratios.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = ratios.iter().copied().fold(0.0_f64, f64::max);
+        assert!(
+            max <= min * 1.12,
+            "low-Focus shaft width must scale with distance on straight rays, not stall: {ratios:?}"
+        );
+    }
+
+    #[test]
     fn shallow_beam_with_an_open_floor_cone_still_lights_the_floor() {
         let mut beam = fixture(1, (0.0, 0.0, 4.0), Rgb::new(1.0, 1.0, 1.0), 60.0);
         beam.tilt_degrees = 65.0;
@@ -2961,7 +3037,7 @@ mod tests {
     #[test]
     fn focused_shaft_edge_stays_sharper_than_defocused_with_sixteen_beams() {
         let optics = BeamOptics::default();
-        let focus_at_mid = optics.focus_level_for_distance(2.5, 24.0);
+        let focus_at_surface = optics.focus_level_for_distance(5.0, 24.0);
         let rig = |focus: Option<f64>| -> Vec<RigFixture> {
             (0..16u16)
                 .map(|index| {
@@ -2975,7 +3051,7 @@ mod tests {
         };
         let camera = Camera::new(Vec3::new(0.0, -10.0, 2.5), 0.0, 0.0);
         let (width, height) = (360usize, 240usize);
-        let focused = render_scene(&rig(Some(focus_at_mid)), camera, width, height);
+        let focused = render_scene(&rig(Some(focus_at_surface)), camera, width, height);
         let defocused = render_scene(&rig(Some(0.0)), camera, width, height);
         let edge_sharpness = |image: &LightImage, row: usize| -> f64 {
             let values: Vec<f64> = (0..width)
