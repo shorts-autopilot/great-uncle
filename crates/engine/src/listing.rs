@@ -384,6 +384,24 @@ pub struct RowRun {
     pub done: bool,
 }
 
+/// How a cue starts, structured for a sheet that edits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CueTriggerKind {
+    Go,
+    Follow,
+    Time,
+}
+
+impl CueTriggerKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            CueTriggerKind::Go => "Go",
+            CueTriggerKind::Follow => "Follow",
+            CueTriggerKind::Time => "Time",
+        }
+    }
+}
+
 /// One cue on the playback pane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackRow {
@@ -391,7 +409,12 @@ pub struct PlaybackRow {
     pub sequence_name: String,
     pub cue: f64,
     pub cue_name: String,
+    /// The trigger as one formatted phrase, e.g. `Follow 1.5s`.
     pub trigger: String,
+    /// The trigger's kind, so a sheet can edit it without parsing the phrase.
+    pub trigger_kind: CueTriggerKind,
+    /// Seconds for `Follow` and `Time`; kept on `Go` cues too.
+    pub trigger_time: f64,
     pub fade: f64,
     pub delay: f64,
     pub mib: bool,
@@ -400,6 +423,9 @@ pub struct PlaybackRow {
     pub values: usize,
     /// Set when this cue is the one a sequence or executor playback is on.
     pub running: Option<RowRun>,
+    /// True for the current cue of the active (main) sequence. This is the row
+    /// the Sequence Sheet highlights.
+    pub active: bool,
 }
 
 /// One pool entry: a preset, group, world, filter or effect.
@@ -483,6 +509,9 @@ pub struct Listings {
     /// The patched rig in stage space, for the 3D Viewer.
     pub rig: Vec<RigFixture>,
     pub types: Vec<FixtureTypeRow>,
+    /// The sequence bare `Go`, `Go-` and `Go Cue` play, and the one the
+    /// Sequence Sheet shows. Always set when the show has any sequence.
+    pub active_sequence: Option<u16>,
     pub playback: Vec<PlaybackRow>,
     pub pools: Vec<PoolRow>,
     pub timecode: Vec<TimecodeRow>,

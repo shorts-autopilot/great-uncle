@@ -8,6 +8,30 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- **Sequence Sheet redo, active (main) sequence and shared input dialog.** A
+  show with any sequence now always has an active (main) sequence. The desk
+  stores `main_sequence` (optional in the desk file, which stays v1; a missing
+  sequence falls back to the lowest with a warning), the Pools window lists
+  every sequence in the Sequences pool with `active` or `Select`, and
+  `Sequence <n> Select` (also `Sequence <n> Main` and `Select Sequence <n>`)
+  changes it. Bare `Go`, `Go-`, `Back`, `Pause`, `Release` and `Go Cue <n>`
+  (`Goto Cue <n>`) target the active sequence; an explicit `Sequence n` or
+  `Executor n` still wins. The first sequence stored in an empty show becomes
+  the active one. `Go-` is a single word and steps back on the same target.
+  The Sequence Sheet is now a Fixture-Sheet-style table of the active
+  sequence: one row per cue with No, Name, Trig, Fade, Delay and MIB columns,
+  frozen header row and frozen No column, a thin caption naming the active
+  sequence, and the running cue row filled blue (at most one row: the newest
+  run when the same sequence runs on two targets). Right-clicking Name, Trig,
+  Fade, Delay or MIB opens the shared input
+  dialog with the stored value, a value field, a keypad, trigger choices or
+  On/Off controls, and a preset column on the right filtered to the pool that
+  applies to the value. Please or Enter runs one `Cue <n> Name|Fade|Delay|Mib|
+  Trigger … Sequence <n>` command (cue edits are undoable show edits); Escape
+  or Cancel closes it without a change. Cue settings are not preset values, so
+  their preset column shows "No presets apply to this value." and the same
+  dialog is ready for attribute values. Show format is unchanged. A bare `Go`
+  now targets the active sequence instead of an assigned executor.
 - **3D Viewer light-rendering rebuild.** The viewer now renders one clipped,
   depth-correct, additive linear-light image per open tile in pure Rust
   `view3d/light.rs` (no new dependency, GL call or `unsafe`), then tone-maps and
@@ -190,8 +214,8 @@ All notable changes to OpenLight are recorded here. The format follows
   and the Encoder Bar shows Zoom and Focus on the Focus tab and Strobe, Shutter,
   Prism and their peers on the Beam tab.
 - Windows can spawn and resize much smaller. The minimum size drops to 2 × 2 for
-  most panes (2 × 1 for the Command Line, Running Playbacks and Status), 3 × 2
-  for the Sequence Sheet, and 4 × 2 for the Fixture Sheet and Encoder Bar. When
+  most panes (2 × 1 for the Command Line, Running Playbacks and Status) and
+  4 × 2 for the Fixture Sheet, Sequence Sheet and Encoder Bar. When
   the screen has no room for a window's default rectangle, Add Window tries
   smaller sizes down to that minimum, largest area first. A clicked empty cell
   wins with the largest size that fits there, and the window falls back to the

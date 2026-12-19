@@ -10,6 +10,7 @@
 //! so no pane can mutate the show directly.
 
 mod encoder;
+mod input;
 mod panes;
 mod patch;
 mod picker;
@@ -27,6 +28,7 @@ use openlight_desktop::workspace::{
 use openlight_desktop::Model;
 
 use encoder::EncoderBarState;
+use input::InputDialog;
 use patch::PatchUi;
 
 use eframe::egui::{
@@ -131,6 +133,9 @@ struct Desktop {
     picker_tab: WindowTab,
     /// The library and insert form, which cover the screen while open.
     patch: PatchUi,
+    /// The shared value input dialog, opened by a right-click on an editable
+    /// cell. Session state; nothing is saved until Please runs its command.
+    input: Option<InputDialog>,
     drag: Option<DragState>,
     resize: Option<ResizeState>,
 }
@@ -170,6 +175,7 @@ impl Desktop {
             picker_cell: None,
             picker_tab: WindowTab::Common,
             patch: PatchUi::default(),
+            input: None,
             drag: None,
             resize: None,
         };
@@ -212,7 +218,9 @@ impl Desktop {
 
     fn keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.key_pressed(Key::Escape)) {
-            if self.patch.cancel_edit() {
+            if self.input.is_some() {
+                self.input = None;
+            } else if self.patch.cancel_edit() {
                 // The address editor closes first.
             } else if self.patch.is_open() {
                 let _ = self.patch.back();
@@ -492,6 +500,7 @@ impl eframe::App for Desktop {
             self.last_rig_snapshot = Instant::now();
         }
         self.workspace_panel(ctx);
+        self.input_dialog(ctx);
         self.flush_fader(ctx);
         ctx.request_repaint_after(Duration::from_millis(16));
     }

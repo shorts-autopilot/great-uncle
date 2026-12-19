@@ -72,7 +72,8 @@ pub use fixture_type::{split_key, Channel, ChannelFunction, FixtureType, Mode, O
 pub use input::InputMixer;
 pub use levels::Levels;
 pub use listing::{
-    Listings, PlaybackRow, PoolRow, RigFixture, SheetCell, SheetRow, TimecodeRow, TimecodeRowKind,
+    CueTriggerKind, Listings, PlaybackRow, PoolRow, RigFixture, SheetCell, SheetRow, TimecodeRow,
+    TimecodeRowKind,
 };
 pub use output::{
     InputBinding, InputSignal, InputStatus, OutputStatus, RemoteStatus, Runtime, RuntimeConfig,

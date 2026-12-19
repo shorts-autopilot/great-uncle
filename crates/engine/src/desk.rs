@@ -239,6 +239,10 @@ pub struct Desk {
     /// The page whose handles the surface is showing. Saved with the desk so a
     /// recovered desk comes back on the bank it was left on.
     pub page: u16,
+    /// The active (main) sequence: bare `Go`, `Go-` and `Go Cue` play it, and
+    /// the Sequence Sheet shows it. `None` falls back to the first sequence.
+    /// Saved with the desk; it is a chosen target, not a show edit.
+    pub main_sequence: Option<u16>,
     /// Executor handles by page, then number. Missing means a fader at full and
     /// no button held. Handles are per page, so the same number on two pages is
     /// two independent faders and two independent flash/solo buttons.
@@ -274,6 +278,7 @@ impl Default for Desk {
             align_transition: AlignTransition::default(),
             masters: Masters::default(),
             page: 1,
+            main_sequence: None,
             executors: BTreeMap::new(),
             blackout: None,
             lock: None,
@@ -523,6 +528,14 @@ impl Desk {
                 ));
             }
         }
+        if let Some(number) = self.main_sequence {
+            if show.sequence(number).is_none() {
+                self.main_sequence = None;
+                warnings.push(format!(
+                    "desk: main sequence {number} is not in the show; using the first sequence"
+                ));
+            }
+        }
 
         warnings.extend(self.matricks.sanitise());
         self.masters.sanitise(show, &mut warnings);
@@ -655,6 +668,7 @@ impl Desk {
             align_transition: file.align_transition,
             masters,
             page: file.page,
+            main_sequence: file.main_sequence,
             executors,
             // A saved blackout comes back at its level, not mid-ramp.
             blackout: file.blackout.map(|saved| BlackoutState {
@@ -695,6 +709,7 @@ impl Desk {
             align_transition: self.align_transition,
             masters: self.masters.clone(),
             page: self.page,
+            main_sequence: self.main_sequence,
             executors: BTreeMap::new(),
             page_executors: self.executors.clone(),
             blackout: self.blackout.map(|state| SavedBlackout {
@@ -796,6 +811,9 @@ pub struct DeskFile {
     /// The active page. Old desk files have no page and mean page one.
     #[serde(default = "page_one")]
     page: u16,
+    /// The active (main) sequence. Old desk files have none and use the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    main_sequence: Option<u16>,
     /// Page one's handles in desk version 1, before pages existed. Read once
     /// and moved to `page_executors`; never written again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1240,6 +1258,37 @@ mod tests {
             "the old field is not carried forward"
         );
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_main_sequence_is_saved_and_reloaded() {
+        let mut show = demo_show();
+        show.sequences.push(crate::playback::Sequence::new(1));
+        show.sequences.push(crate::playback::Sequence::new(4));
+        let mut desk = Desk::new();
+        desk.main_sequence = Some(4);
+        let path = temp_path("main-sequence");
+        desk.save(&path, &show).unwrap();
+        let (loaded, warnings) = Desk::load(&path, &show).unwrap().unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(loaded.main_sequence, Some(4));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_missing_main_sequence_falls_back_with_a_warning() {
+        let mut show = demo_show();
+        show.sequences.push(crate::playback::Sequence::new(1));
+        let mut desk = Desk::new();
+        desk.main_sequence = Some(7);
+        let warnings = desk.sanitise(&show);
+        assert_eq!(desk.main_sequence, None);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("main sequence 7")),
+            "{warnings:?}"
+        );
     }
 
     #[test]

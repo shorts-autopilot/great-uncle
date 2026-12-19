@@ -9,13 +9,12 @@
 
 use eframe::egui;
 use eframe::egui::{
-    pos2, Align2, Color32, FontId, Key, Label, Painter, Rect, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, TextStyle, Ui, Vec2,
+    pos2, Align, Align2, Color32, FontId, Key, Label, Layout, Painter, Rect, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, TextStyle, Ui, Vec2,
 };
 use openlight_app::{format_cue_number, PlaybackRow, TimecodeRowKind};
-use openlight_desktop::model::{
-    cue_command, delete_command, playback_command, pool_command, step_percent,
-};
+use openlight_desktop::input::{cue_field_text, CueField};
+use openlight_desktop::model::{delete_command, pool_command, step_percent};
 use openlight_desktop::workspace::WindowId;
 use openlight_desktop::workspace::WindowKind::{
     self, CommandLine, CommandLineHistory, DmxSheet, Effects, EncoderBar, Filters, FixtureSheet,
@@ -45,6 +44,20 @@ const SHEET_NAME: Color32 = Color32::from_gray(222);
 const SHEET_VALUE: Color32 = Color32::from_gray(226);
 const SHEET_HEADER: Color32 = Color32::from_gray(198);
 const SHEET_IDENTIFIER: Color32 = Color32::from_gray(190);
+
+/// Sequence-sheet geometry, in points. The No column stays frozen at the left
+/// and the header row stays frozen at the top, like the Fixture Sheet. Name
+/// has a floor and a ceiling; the other four columns fit their headers.
+const SEQ_NO_WIDTH: f32 = 64.0;
+const SEQ_NAME_MIN_WIDTH: f32 = 140.0;
+const SEQ_NAME_MAX_WIDTH: f32 = 240.0;
+const SEQ_TRIG_WIDTH: f32 = 112.0;
+const SEQ_FADE_WIDTH: f32 = 76.0;
+const SEQ_DELAY_WIDTH: f32 = 76.0;
+const SEQ_MIB_WIDTH: f32 = 56.0;
+/// The row the active cue is on: clearly blue against the dark sheet.
+const SEQ_ACTIVE_ROW: Color32 = Color32::from_rgb(30, 64, 112);
+const SEQ_ACTIVE_TEXT: Color32 = Color32::from_gray(240);
 
 /// Where the Fixture Sheet's frozen columns end and each parameter column
 /// starts, relative to the table's left edge. Kept apart from painting so the
@@ -89,6 +102,46 @@ impl SheetLayout {
     }
 }
 
+/// Where each Sequence Sheet column starts, relative to the table's left
+/// edge. Kept apart from painting so the geometry can be tested without a
+/// window.
+#[derive(Debug, Clone, PartialEq)]
+struct SequenceLayout {
+    name_x: f32,
+    name_width: f32,
+    trig_x: f32,
+    fade_x: f32,
+    delay_x: f32,
+    mib_x: f32,
+    frozen_width: f32,
+    total_width: f32,
+}
+
+fn sequence_layout(available: f32) -> SequenceLayout {
+    let fixed = SEQ_NO_WIDTH
+        + SEQ_TRIG_WIDTH
+        + SEQ_FADE_WIDTH
+        + SEQ_DELAY_WIDTH
+        + SEQ_MIB_WIDTH
+        + 5.0 * SHEET_COLUMN_GAP;
+    let name_width = (available - fixed).clamp(SEQ_NAME_MIN_WIDTH, SEQ_NAME_MAX_WIDTH);
+    let name_x = SEQ_NO_WIDTH + SHEET_COLUMN_GAP;
+    let trig_x = name_x + name_width + SHEET_COLUMN_GAP;
+    let fade_x = trig_x + SEQ_TRIG_WIDTH + SHEET_COLUMN_GAP;
+    let delay_x = fade_x + SEQ_FADE_WIDTH + SHEET_COLUMN_GAP;
+    let mib_x = delay_x + SEQ_DELAY_WIDTH + SHEET_COLUMN_GAP;
+    SequenceLayout {
+        name_x,
+        name_width,
+        trig_x,
+        fade_x,
+        delay_x,
+        mib_x,
+        frozen_width: SEQ_NO_WIDTH + SHEET_COLUMN_GAP,
+        total_width: mib_x + SEQ_MIB_WIDTH,
+    }
+}
+
 /// The rows whose cells can be touched by `view`, given the first row's top.
 fn visible_rows(view: Rect, body_top: f32, rows: usize) -> std::ops::Range<usize> {
     let first = ((view.top() - body_top) / SHEET_ROW_HEIGHT)
@@ -108,7 +161,7 @@ impl Desktop {
             ThreeD => self.view3d_pane(id, ui),
             EncoderBar => self.encoder_bar_pane(id, ui),
             FixtureSheet => self.sheet(ui),
-            SequenceSheet => self.playback(ui),
+            SequenceSheet => self.sequence_sheet(ui),
             Playbacks => self.playbacks(ui),
             Pools => self.pools(ui, None),
             Presets => self.pools(ui, Some("Preset")),
@@ -344,73 +397,246 @@ impl Desktop {
             });
     }
 
-    fn playback(&mut self, ui: &mut Ui) {
-        let rows = &self.snapshot.listings.playback;
+    /// The Sequence Sheet is one table, like the Fixture Sheet: every cue in
+    /// the active (main) sequence as a row, with No, Name, Trig, Fade, Delay
+    /// and MIB columns. The active cue row is blue. Name, Trig, Fade, Delay and
+    /// MIB are edited by right-clicking the cell, which opens the shared input
+    /// dialog; the command it runs names the sequence explicitly.
+    fn sequence_sheet(&mut self, ui: &mut Ui) {
+        let active_sequence = self.snapshot.listings.active_sequence;
+        let active_pool = active_sequence.and_then(|number| {
+            self.snapshot
+                .listings
+                .pools
+                .iter()
+                .find(|row| row.kind == "Sequence" && row.number == number)
+        });
+        if let Some(number) = active_sequence {
+            let default_name = format!("Sequence {number}");
+            let caption = match active_pool {
+                Some(row) if row.name != "-" && !row.name.eq_ignore_ascii_case(&default_name) => {
+                    format!("{default_name}  \"{}\"", row.name)
+                }
+                _ => default_name,
+            };
+            ui.horizontal(|ui| {
+                ui.monospace(
+                    RichText::new(caption)
+                        .strong()
+                        .color(Color32::from_gray(220)),
+                );
+                ui.label(RichText::new("main").small().color(ACCENT));
+                if let Some(row) = active_pool {
+                    ui.label(RichText::new(&row.detail).small().color(MUTED));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("right-click a cell to edit")
+                            .small()
+                            .color(MUTED),
+                    );
+                });
+            });
+        }
+        let rows: Vec<&PlaybackRow> = self
+            .snapshot
+            .listings
+            .playback
+            .iter()
+            .filter(|row| Some(row.sequence) == active_sequence)
+            .collect();
         if rows.is_empty() {
             ui.label("No cues stored.");
             return;
         }
-        let selected = self.model.selected_sequence;
-        let mut select = None;
-        let mut transport = None;
-        if let Some(sequence) = selected {
-            ui.horizontal_wrapped(|ui| {
-                ui.monospace(format!("Sequence {sequence}"));
-                for action in ["Go", "Back", "Pause", "Release"] {
-                    if ui.button(action).clicked() {
-                        transport = Some((sequence, action));
-                    }
-                }
-            });
-        } else {
-            ui.label("Click a cue row to choose its sequence.");
-        }
-        let mut clicked = None;
+        let layout = sequence_layout(ui.available_width());
+        let columns = [
+            (CueField::Name, layout.name_x, layout.name_width, false),
+            (CueField::Trigger, layout.trig_x, SEQ_TRIG_WIDTH, false),
+            (CueField::Fade, layout.fade_x, SEQ_FADE_WIDTH, true),
+            (CueField::Delay, layout.delay_x, SEQ_DELAY_WIDTH, true),
+            (CueField::Mib, layout.mib_x, SEQ_MIB_WIDTH, false),
+        ];
+        let body_height = SHEET_ROW_HEIGHT * rows.len() as f32;
+        let total_height = SHEET_HEADER_HEIGHT + body_height;
+        let mut pending: Option<(usize, CueField)> = None;
+
         ScrollArea::both()
+            .id_salt("sequence-sheet")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("playback")
-                    .num_columns(10)
-                    .striped(true)
-                    .spacing([12.0, 3.0])
-                    .show(ui, |ui| {
-                        for header in [
-                            "", "Seq", "Cue", "Name", "Trigger", "Fade", "Delay", "Mib", "Values",
-                            "State",
-                        ] {
-                            ui.monospace(RichText::new(header).strong());
+                let (content, _) = ui.allocate_exact_size(
+                    Vec2::new(layout.total_width, total_height),
+                    Sense::hover(),
+                );
+                let origin = content.min;
+                let view = ui.clip_rect();
+                let painter = ui.painter().with_clip_rect(view);
+                let stripe = ui.visuals().faint_bg_color;
+                let body_top = origin.y + SHEET_HEADER_HEIGHT;
+                let frozen_right = (view.left() + layout.frozen_width).min(view.right());
+                let rows_in_view = visible_rows(view, body_top, rows.len());
+                let scroll_clip = Rect::from_min_max(
+                    pos2(
+                        (view.left() + layout.frozen_width).min(view.right()),
+                        view.top() + SHEET_HEADER_HEIGHT,
+                    ),
+                    view.max,
+                );
+
+                // Body: stripes, the blue active row and the editable cells.
+                // Only rows in view are painted, so a long cue list stays live.
+                for index in rows_in_view.clone() {
+                    let row = rows[index];
+                    let y = body_top + index as f32 * SHEET_ROW_HEIGHT;
+                    if row.active {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(view.right(), y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            SEQ_ACTIVE_ROW,
+                        );
+                    } else if index % 2 == 1 {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(view.right(), y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            stripe,
+                        );
+                    }
+                    for (field, x, width, right_aligned) in columns {
+                        let rect = Rect::from_min_size(
+                            pos2(origin.x + x, y),
+                            Vec2::new(width, SHEET_ROW_HEIGHT),
+                        );
+                        let text = cue_field_text(row, field);
+                        paint_sheet_text(
+                            &painter,
+                            rect,
+                            &text,
+                            right_aligned,
+                            if row.active {
+                                SEQ_ACTIVE_TEXT
+                            } else {
+                                SHEET_VALUE
+                            },
+                        );
+                        let hit = rect.intersect(scroll_clip);
+                        if hit.width() <= 0.0 || hit.height() <= 0.0 {
+                            continue;
                         }
-                        ui.end_row();
-                        for row in rows {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Sel").clicked() {
-                                    select = Some(row.sequence);
-                                }
-                                if ui.small_button("Go").clicked() {
-                                    clicked = Some(row.sequence);
-                                }
-                            });
-                            ui.monospace(row.sequence.to_string());
-                            ui.monospace(format_cue_number(row.cue));
-                            ui.monospace(&row.cue_name);
-                            ui.monospace(&row.trigger);
-                            ui.monospace(format!("{:.1}s", row.fade));
-                            ui.monospace(format!("{:.1}s", row.delay));
-                            ui.monospace(if row.mib { "yes" } else { "-" });
-                            ui.monospace(row.values.to_string());
-                            ui.monospace(state(row));
-                            ui.end_row();
+                        let response = ui.interact(
+                            hit,
+                            ui.id().with((
+                                "sequence-sheet-cell",
+                                row.sequence,
+                                index,
+                                field.label(),
+                            )),
+                            Sense::click(),
+                        );
+                        if response.secondary_clicked() {
+                            pending = Some((index, field));
                         }
-                    });
+                        response.on_hover_text(format!("Right-click to edit {}", field.label()));
+                    }
+                }
+
+                // The No column stays at the left edge while the other columns
+                // scroll horizontally under it.
+                let strip = Rect::from_min_max(
+                    pos2(view.left(), view.top() + SHEET_HEADER_HEIGHT),
+                    pos2(frozen_right, view.bottom()),
+                );
+                painter.rect_filled(strip, egui::CornerRadius::ZERO, PANE_FILL);
+                for index in rows_in_view.clone() {
+                    let row = rows[index];
+                    let y = body_top + index as f32 * SHEET_ROW_HEIGHT;
+                    if row.active {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(frozen_right, y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            SEQ_ACTIVE_ROW,
+                        );
+                    } else if index % 2 == 1 {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                pos2(view.left(), y),
+                                pos2(frozen_right, y + SHEET_ROW_HEIGHT),
+                            ),
+                            egui::CornerRadius::ZERO,
+                            stripe,
+                        );
+                    }
+                    let no_rect = Rect::from_min_size(
+                        pos2(view.left(), y),
+                        Vec2::new(SEQ_NO_WIDTH, SHEET_ROW_HEIGHT),
+                    );
+                    paint_sheet_text(
+                        &painter,
+                        no_rect,
+                        &format_cue_number(row.cue),
+                        false,
+                        if row.active {
+                            SEQ_ACTIVE_TEXT
+                        } else {
+                            SHEET_IDENTIFIER
+                        },
+                    );
+                }
+
+                // The header row stays at the top; scrollable headers scroll
+                // with their columns and the frozen No header paints over them
+                // last so a scrolled header cannot show through it.
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(view.left(), view.top()),
+                        pos2(view.right(), view.top() + SHEET_HEADER_HEIGHT),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    WINDOW_HEADER,
+                );
+                for (field, x, width, right_aligned) in columns {
+                    let rect = Rect::from_min_size(
+                        pos2(origin.x + x, view.top()),
+                        Vec2::new(width, SHEET_HEADER_HEIGHT),
+                    );
+                    if rect.right() < view.left() || rect.left() > view.right() {
+                        continue;
+                    }
+                    paint_sheet_text(&painter, rect, field.label(), right_aligned, SHEET_HEADER);
+                }
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        pos2(view.left(), view.top()),
+                        pos2(frozen_right, view.top() + SHEET_HEADER_HEIGHT),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    WINDOW_HEADER,
+                );
+                let no_header = Rect::from_min_size(
+                    pos2(view.left(), view.top()),
+                    Vec2::new(SEQ_NO_WIDTH, SHEET_HEADER_HEIGHT),
+                );
+                paint_sheet_text(&painter, no_header, "No", false, SHEET_HEADER);
+                painter.line_segment(
+                    [
+                        pos2(view.left(), view.top() + SHEET_HEADER_HEIGHT),
+                        pos2(view.right(), view.top() + SHEET_HEADER_HEIGHT),
+                    ],
+                    Stroke::new(1.0_f32, SHEET_RULE),
+                );
             });
-        if let Some(sequence) = select {
-            self.model.select_sequence(sequence);
-        }
-        if let Some(sequence) = clicked {
-            self.model.select_sequence(sequence);
-            self.token(&cue_command(sequence));
-        } else if let Some((sequence, action)) = transport {
-            self.token(&playback_command(sequence, action));
+        if let Some((index, field)) = pending {
+            let row = rows[index].clone();
+            self.open_cue_input(&row, field);
         }
     }
 
@@ -424,7 +650,9 @@ impl Desktop {
         {
             ui.label(match filter {
                 Some(kind) => format!("No {kind} entries stored."),
-                None => "No presets, groups, worlds, filters or effects stored.".to_string(),
+                None => {
+                    "No sequences, presets, groups, worlds, filters or effects stored.".to_string()
+                }
             });
             return;
         }
@@ -448,19 +676,34 @@ impl Desktop {
                             .iter()
                             .filter(|row| pool_matches(&row.kind, filter))
                         {
-                            if ui
-                                .small_button(if row.active { "Off" } else { "Use" })
-                                .clicked()
-                            {
-                                action = Some(pool_command(
-                                    &row.kind,
-                                    row.number,
-                                    &row.detail,
-                                    row.active,
-                                ));
-                            }
-                            if ui.small_button("Del").clicked() {
-                                action = Some(delete_command(&row.kind, row.number, &row.detail));
+                            if row.kind == "Sequence" {
+                                if row.active {
+                                    ui.label(RichText::new("active").small().color(OK));
+                                } else if ui.small_button("Select").clicked() {
+                                    action = Some(pool_command(
+                                        &row.kind,
+                                        row.number,
+                                        &row.detail,
+                                        row.active,
+                                    ));
+                                }
+                                ui.label("");
+                            } else {
+                                if ui
+                                    .small_button(if row.active { "Off" } else { "Use" })
+                                    .clicked()
+                                {
+                                    action = Some(pool_command(
+                                        &row.kind,
+                                        row.number,
+                                        &row.detail,
+                                        row.active,
+                                    ));
+                                }
+                                if ui.small_button("Del").clicked() {
+                                    action =
+                                        Some(delete_command(&row.kind, row.number, &row.detail));
+                                }
                             }
                             ui.monospace(&row.kind);
                             ui.monospace(row.number.to_string());
@@ -948,16 +1191,6 @@ fn step_from_keys(ui: &Ui) -> f64 {
     })
 }
 
-/// How a cue row's playback reads on the sheet.
-fn state(row: &PlaybackRow) -> String {
-    match &row.running {
-        None => "-".to_string(),
-        Some(run) if run.paused => "paused".to_string(),
-        Some(run) if run.done => "complete".to_string(),
-        Some(run) => format!("{:.0}%", run.progress * 100.0),
-    }
-}
-
 fn yes_no(value: bool) -> &'static str {
     if value {
         "yes"
@@ -1008,5 +1241,155 @@ mod tests {
             "a partly visible row at the top is painted"
         );
         assert_eq!(visible_rows(view, 40.0, 2), 0..2);
+    }
+
+    fn collect_fill_rects(shape: &egui::Shape, colour: Color32, out: &mut Vec<Rect>) {
+        match shape {
+            egui::Shape::Rect(rect) if rect.fill == colour => out.push(rect.rect),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_fill_rects(shape, colour, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_string()),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_sequence_sheet_paints_the_active_row_and_opens_the_editor_on_right_click() {
+        use super::super::input::InputTarget;
+        use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
+        use openlight_app::{App, AppOptions, JournalChoice};
+        use std::path::Path;
+
+        let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gdtf/openlight-demo-wash.gdtf");
+        let app = App::load(AppOptions {
+            gdtf: vec![gdtf],
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "OpenLight Demo Wash" Mode "4ch""#)
+            .unwrap();
+        app.execute("Fixture 1 At Full").unwrap();
+        app.execute("Store Cue 1 Fade 1").unwrap();
+        app.execute("Fixture 1 At 0").unwrap();
+        app.execute("Store Cue 2 Fade 1").unwrap();
+        app.execute("Clear Values").unwrap();
+        app.execute("Go Cue 2").unwrap();
+
+        let mut desktop = Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1280.0, 800.0));
+        let pane = Rect::from_min_size(pos2(100.0, 100.0), Vec2::new(900.0, 300.0));
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                            desktop.sequence_sheet(ui);
+                        });
+                    });
+            })
+        };
+        let output = run(Vec::new(), &mut desktop);
+        let mut fills = Vec::new();
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_fill_rects(&clipped.shape, SEQ_ACTIVE_ROW, &mut fills);
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        assert!(texts.iter().any(|text| text == "Sequence 1"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "main"), "{texts:?}");
+        let active_row = fills
+            .iter()
+            .copied()
+            .filter(|rect| rect.width() > pane.width() * 0.75)
+            .max_by(|a, b| a.width().total_cmp(&b.width()))
+            .expect("the running cue row is filled blue");
+        assert!((active_row.height() - SHEET_ROW_HEIGHT).abs() < 0.01);
+        assert!(
+            fills
+                .iter()
+                .any(|rect| (rect.height() - SHEET_ROW_HEIGHT).abs() < 0.01
+                    && rect.width() <= SEQ_NO_WIDTH + SHEET_COLUMN_GAP + 0.01),
+            "the frozen No strip repeats the blue fill: {fills:?}"
+        );
+
+        // Right-click the Fade cell of the active second row.
+        let layout = sequence_layout(pane.width());
+        let cell = pos2(
+            active_row.left() + layout.fade_x + SEQ_FADE_WIDTH / 2.0,
+            active_row.center().y,
+        );
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let _ = run(vec![Event::PointerMoved(cell)], &mut desktop);
+        let _ = run(vec![button(cell, true)], &mut desktop);
+        let _ = run(vec![button(cell, false)], &mut desktop);
+
+        let dialog = desktop
+            .input
+            .as_ref()
+            .expect("right-click opens the dialog");
+        assert_eq!(
+            dialog.target(),
+            InputTarget::CueField {
+                sequence: 1,
+                cue: 2.0,
+                field: CueField::Fade
+            }
+        );
+        assert_eq!(dialog.text(), "1");
+    }
+
+    #[test]
+    fn sequence_columns_keep_every_field_visible_and_never_overlap() {
+        let layout = sequence_layout(600.0);
+        assert!(layout.name_width > SEQ_NAME_MIN_WIDTH);
+        assert!(layout.name_width < SEQ_NAME_MAX_WIDTH);
+        assert_eq!(layout.frozen_width, SEQ_NO_WIDTH + SHEET_COLUMN_GAP);
+        assert_eq!(layout.name_x, layout.frozen_width);
+        assert!(layout.name_x + layout.name_width < layout.trig_x);
+        assert!(layout.trig_x + SEQ_TRIG_WIDTH < layout.fade_x);
+        assert!(layout.fade_x + SEQ_FADE_WIDTH < layout.delay_x);
+        assert!(layout.delay_x + SEQ_DELAY_WIDTH < layout.mib_x);
+        assert_eq!(layout.mib_x + SEQ_MIB_WIDTH, layout.total_width);
+        assert_eq!(layout.total_width, 600.0);
+    }
+
+    #[test]
+    fn a_narrow_sequence_sheet_scrolls_instead_of_squeezing_columns() {
+        let layout = sequence_layout(320.0);
+        assert_eq!(layout.name_width, SEQ_NAME_MIN_WIDTH);
+        assert!(layout.total_width > 320.0);
+        let wide = sequence_layout(2000.0);
+        assert_eq!(wide.name_width, SEQ_NAME_MAX_WIDTH);
+        assert!(wide.total_width < 2000.0);
     }
 }

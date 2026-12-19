@@ -28,9 +28,9 @@ use engine::{Engine, InputBinding, Runtime, RuntimeConfig, TransportBinding};
 pub use engine::color::Rgb;
 pub use engine::fixture_type::Optics;
 pub use engine::listing::{
-    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow, RigFixture, RowRun,
-    SheetCell, SheetColumn, SheetRow, SheetSet, SheetTable, SheetTableRow, SheetValue, TimecodeRow,
-    TimecodeRowKind,
+    CueTriggerKind, FixtureChannelRow, FixtureModeRow, FixtureTypeRow, PlaybackRow, PoolRow,
+    RigFixture, RowRun, SheetCell, SheetColumn, SheetRow, SheetSet, SheetTable, SheetTableRow,
+    SheetValue, TimecodeRow, TimecodeRowKind,
 };
 pub use engine::playback::format_cue_number;
 pub use engine::{CommandError, CommandOutcome, RecoveryReport, RigPosition};

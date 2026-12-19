@@ -130,9 +130,9 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | **3D Viewer** | `Listings.rig` | Read-only stage; wheel dolly, left-drag orbit, right-drag pan |
 | **Encoder Bar** | `Listings.sheet_table`, `DeskView.selection` | Eight feature tabs over four encoder boxes; scroll or drag an active wheel to send `At <attribute> <percent>` |
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
-| **Sequence Sheet** | `Listings.playback` | Select sequence, Go |
+| **Sequence Sheet** | `Listings.playback` of `Listings.active_sequence` | Read-only cue table; right-click Name, Trig, Fade, Delay or MIB to edit in the shared input dialog |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
-| **Pools** | `Listings.pools` | Use/Off, delete |
+| **Pools** | `Listings.pools` | Sequences: Select the active sequence; other pools: Use/Off, delete |
 | **Presets** | pool rows where kind is `Preset` | Use/Off, delete |
 | **Groups** | pool rows where kind is `Group` | Use/Off, delete |
 | **Worlds** | pool rows where kind is `World` | Use/Off, delete |
@@ -216,9 +216,9 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | --- | --- |
 | Fixture Sheet | `listings.sheet_table`: one row per fixture and one column per attribute the show uses |
 | Patch | `listings.sheet` and `listings.types`, with the address editor and the four inverts |
-| Sequence Sheet | `listings.playback`, one row per cue, plus `Go`/`Back`/`Pause`/`Release` |
+| Sequence Sheet | `listings.playback` filtered by `listings.active_sequence`: one row per cue with No, Name, Trig, Fade, Delay and MIB, active cue blue, editable cells open the shared input dialog |
 | Playbacks | `desk.executors` as nine faders plus the grand master |
-| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools`, filtered by kind, with `Use`/`Off` and `Del` |
+| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools`, filtered by kind; Sequences show `active`/`Select`, other pools `Use`/`Off` and `Del` |
 | Timecode Viewer | `listings.timecode`, with `Start`/`Pause`/`Stop`/`Locate`/`Add` |
 | Command Line | the shared prompt, `model.message` and the last echo |
 | Command Line History | `model.history` with the same prompt |
@@ -231,7 +231,25 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 
 The Fixture Sheet reads each cell in the attribute's own terms — degrees for
 position, percent for intensity, the set name for a wheel — and keeps its
-header row and identifier columns frozen over the scrolling body.
+header row and identifier columns frozen over the scrolling body. The
+Sequence Sheet uses the same table: a thin caption naming the active (main)
+sequence, its cues in No/Name/Trig/Fade/Delay/MIB columns, frozen header and
+No column, and a blue fill on the running cue's row (the newest run when the
+sequence runs on more than one target).
+
+### The shared input dialog
+
+Every editable cell opens one dialog instead of growing its own editor:
+`crates/desktop/src/input.rs` holds the headless value kinds (text, seconds,
+trigger, on/off), parsing, current-value text, preset filtering and command
+builders, and `gui/input.rs` draws the popup after the workspace. A right-click
+on a Sequence Sheet cell starts the dialog with the stored value; `Please` or
+Enter runs one command through `Model::run`, so the edit reaches the engine
+exactly like a typed line, and a rejected value keeps the dialog open with the
+error. Escape or Cancel closes it unchanged. The right column always shows the
+presets filtered to the pool that applies to the value; cue fields have no
+preset pool, so it shows the explicit empty state until attribute editors use
+the same dialog.
 
 ### The Patch window
 

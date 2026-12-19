@@ -32,8 +32,9 @@ use crate::input::InputMixer;
 use crate::journal::ReplayFrom;
 use crate::levels::Levels;
 use crate::listing::{
-    FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow, PoolRow, RigFixture,
-    RowRun, SheetCell, SheetRow, SheetTable, SheetValue, TimecodeRow, TimecodeRowKind,
+    CueTriggerKind, FixtureChannelRow, FixtureModeRow, FixtureTypeRow, Listings, PlaybackRow,
+    PoolRow, RigFixture, RowRun, SheetCell, SheetRow, SheetTable, SheetValue, TimecodeRow,
+    TimecodeRowKind,
 };
 use crate::matricks::{self, AlignTransition, MatricksProperty, MAX_SHUFFLE_SEED};
 use crate::mtc::{MtcMessage, MtcPosition, MtcReader};
@@ -806,6 +807,14 @@ impl Engine {
                 number,
                 trigger,
             } => self.cue_trigger(sequence, number, trigger),
+            Command::CueSet {
+                sequence,
+                number,
+                name,
+                fade,
+                delay,
+                mib,
+            } => self.cue_set(sequence, number, name, fade, delay, mib),
             Command::CueTiming {
                 sequence,
                 number,
@@ -864,6 +873,7 @@ impl Engine {
             Command::SetExecutorSolo { executor, on } => self.set_executor_solo(executor, on),
             Command::DeleteCue { sequence, number } => self.delete_cue(sequence, number),
             Command::ListSequences { only } => Ok(self.sequence_list(only)),
+            Command::SelectSequence { number } => self.select_sequence(number),
             Command::AssignExecutor {
                 page,
                 executor,
@@ -985,6 +995,7 @@ impl Engine {
             Command::Undo => self.history_step(true),
             Command::Redo => self.history_step(false),
             Command::Go { target } => self.playback_go(target),
+            Command::GoCue { target, number } => self.playback_go_cue(target, number),
             Command::Back { target } => self.playback_back(target),
             Command::Pause { target } => self.playback_pause(target),
             Command::Release { target } => self.playback_release(target),
@@ -2864,8 +2875,30 @@ impl Engine {
             .collect()
     }
 
+    /// The active (main) sequence: bare `Go`, `Go-` and `Go Cue` play it, and
+    /// the Sequence Sheet shows it. It is the desk's chosen main sequence,
+    /// falling back to the first stored sequence so one always exists when the
+    /// show has any sequence.
+    pub fn active_sequence(&self) -> Option<u16> {
+        self.desk
+            .main_sequence
+            .filter(|number| self.show.sequence(*number).is_some())
+            .or_else(|| {
+                self.show
+                    .sequences
+                    .iter()
+                    .map(|sequence| sequence.number)
+                    .min()
+            })
+    }
+
     /// Cue rows for a front end, with the running state of each cue.
+    /// `active` marks at most one current cue of the active sequence: the row
+    /// the Sequence Sheet highlights. When the same sequence runs on more than
+    /// one target (its own list and an executor), the run that started last
+    /// is the current one.
     pub fn playback_rows(&self) -> Vec<PlaybackRow> {
+        let active_sequence = self.active_sequence();
         let mut rows = Vec::new();
         for sequence in &self.show.sequences {
             let mut targets = vec![Target::Sequence(sequence.number)];
@@ -2876,6 +2909,15 @@ impl Engine {
                     .filter(|executor| executor.sequence == sequence.number)
                     .map(|executor| Target::executor(executor.page, executor.number)),
             );
+            let active_cue = if active_sequence == Some(sequence.number) {
+                targets
+                    .iter()
+                    .filter_map(|target| self.playback.run(*target))
+                    .max_by_key(|run| run.started)
+                    .map(|run| run.cue_number)
+            } else {
+                None
+            };
             for cue in &sequence.cues {
                 let mut running = None;
                 for target in &targets {
@@ -2892,25 +2934,34 @@ impl Engine {
                     });
                     break;
                 }
+                let active = active_cue.is_some_and(|number| (number - cue.number).abs() <= 1e-9);
                 rows.push(PlaybackRow {
                     sequence: sequence.number,
                     sequence_name: sequence.name.clone(),
                     cue: cue.number,
                     cue_name: cue.name.clone(),
                     trigger: format_trigger(cue.trigger, cue.trigger_time),
+                    trigger_kind: match cue.trigger {
+                        Trigger::Go => CueTriggerKind::Go,
+                        Trigger::Follow => CueTriggerKind::Follow,
+                        Trigger::Time => CueTriggerKind::Time,
+                    },
+                    trigger_time: cue.trigger_time,
                     fade: cue.fade,
                     delay: cue.delay,
                     mib: cue.mib,
                     blocked: cue.blocked,
                     values: cue.levels.len(),
                     running,
+                    active,
                 });
             }
         }
         rows
     }
 
-    /// Preset, group, world, filter and effect rows for a front end.
+    /// Sequence, preset, group, world, filter and effect rows for a front end.
+    /// The Sequences pool marks the active (main) sequence with `active`.
     pub fn pool_rows(&self) -> Vec<PoolRow> {
         let mut rows = Vec::new();
         let pool_name = |name: &str| {
@@ -2920,6 +2971,20 @@ impl Engine {
                 name.to_string()
             }
         };
+        let active_sequence = self.active_sequence();
+        for sequence in &self.show.sequences {
+            rows.push(PoolRow {
+                kind: "Sequence".into(),
+                number: sequence.number,
+                name: pool_name(&sequence.name),
+                detail: format!(
+                    "{} cue{}",
+                    sequence.cues.len(),
+                    if sequence.cues.len() == 1 { "" } else { "s" }
+                ),
+                active: Some(sequence.number) == active_sequence,
+            });
+        }
         for preset in &self.show.presets {
             rows.push(PoolRow {
                 kind: "Preset".into(),
@@ -3041,6 +3106,7 @@ impl Engine {
                 sheet_table,
                 rig,
                 types: self.fixture_type_rows(),
+                active_sequence: self.active_sequence(),
                 playback: self.playback_rows(),
                 pools: self.pool_rows(),
                 timecode: self.timecode_rows(),
@@ -4341,6 +4407,17 @@ impl Engine {
             ))
         })?;
 
+        // Whenever the desk has no usable main sequence, pin the active
+        // fallback into the desk. This covers the first sequence stored in an
+        // empty show, a main pointer left behind by undo, and a desk that
+        // relied on the lowest-sequence fallback.
+        let main_missing = self
+            .desk
+            .main_sequence
+            .is_none_or(|number| self.show.sequence(number).is_none());
+        if main_missing {
+            self.desk.main_sequence = self.active_sequence();
+        }
         let mut lines = vec![message];
         if values == 0 {
             lines.push(
@@ -4803,6 +4880,72 @@ impl Engine {
         Ok(CommandOutcome::message(message))
     }
 
+    /// `Cue <n> Name|Fade|Delay|Mib …`: edit a stored cue's settings without
+    /// capturing the programmer, so a sheet can change one field and leave the
+    /// cue's values alone. One undo step; a running cue keeps its fade plan.
+    fn cue_set(
+        &mut self,
+        sequence_number: u16,
+        number: f64,
+        name: Option<String>,
+        fade: Option<f64>,
+        delay: Option<f64>,
+        mib: Option<bool>,
+    ) -> Result<CommandOutcome, CommandError> {
+        let Some(sequence) = self.show.sequence(sequence_number) else {
+            return Err(CommandError::with_hint(
+                format!("sequence {sequence_number} does not exist"),
+                "`Sequence` lists the sequences",
+            ));
+        };
+        let label = format_cue_number(number);
+        if sequence.cue_index(number).is_none() {
+            return Err(CommandError::with_hint(
+                format!("sequence {sequence_number} has no cue {label}"),
+                format!("`Sequence {sequence_number}` lists its cues"),
+            ));
+        }
+        for (field, value) in [("fade", fade), ("delay", delay)] {
+            if let Some(value) = value {
+                if !value.is_finite() || !(0.0..=MAX_TIME).contains(&value) {
+                    return Err(CommandError::new(format!(
+                        "{field} {value} is outside 0..={MAX_TIME} seconds"
+                    )));
+                }
+            }
+        }
+        let message = self.mutate(|show| {
+            let Some(index) = show.sequence_index(sequence_number) else {
+                return Ok(String::new());
+            };
+            let Some(cue) = show.sequences[index].cue_mut(number) else {
+                return Ok(String::new());
+            };
+            let mut changes = Vec::new();
+            if let Some(value) = &name {
+                cue.name = value.clone();
+                changes.push(format!("name \"{value}\""));
+            }
+            if let Some(value) = fade {
+                cue.fade = value;
+                changes.push(format!("fade {value:.1}s"));
+            }
+            if let Some(value) = delay {
+                cue.delay = value;
+                changes.push(format!("delay {value:.1}s"));
+            }
+            if let Some(value) = mib {
+                cue.mib = value;
+                changes.push(format!("mib {}", if value { "on" } else { "off" }));
+            }
+            Ok(format!(
+                "Cue {label} in sequence {sequence_number}: {}",
+                changes.join(", ")
+            ))
+        })?;
+        Ok(CommandOutcome::message(message))
+    }
+
     /// Retime one cue's trigger. This is a show edit with one undo step, and it
     /// never restarts a running cue: the change takes effect the next time the
     /// chain is evaluated.
@@ -5196,13 +5339,20 @@ impl Engine {
     }
 
     fn sequence_list(&self, only: Option<u16>) -> CommandOutcome {
+        let active = self.active_sequence();
         match only {
             Some(number) => match self.show.sequence(number) {
                 None => CommandOutcome::message(format!("Sequence {number} does not exist.")),
                 Some(sequence) => {
                     let mut lines = vec![format!(
-                        "Sequence {} \"{}\"",
-                        sequence.number, sequence.name
+                        "Sequence {} \"{}\"{}",
+                        sequence.number,
+                        sequence.name,
+                        if active == Some(sequence.number) {
+                            " (main)"
+                        } else {
+                            ""
+                        }
                     )];
                     if sequence.cues.is_empty() {
                         lines.push("No cues stored.".to_string());
@@ -5267,8 +5417,8 @@ impl Engine {
                     );
                 }
                 let mut lines = vec![format!(
-                    "{:<4} {:<20} {:<6} {}",
-                    "No.", "Name", "Cues", "Last cue"
+                    "{:<4} {:<20} {:<6} {:<6} {}",
+                    "No.", "Name", "Cues", "Main", "Last cue"
                 )];
                 for sequence in &self.show.sequences {
                     let last = sequence
@@ -5277,10 +5427,15 @@ impl Engine {
                         .map(|cue| format_cue_number(cue.number))
                         .unwrap_or_else(|| "-".to_string());
                     lines.push(format!(
-                        "{:<4} {:<20} {:<6} {}",
+                        "{:<4} {:<20} {:<6} {:<6} {}",
                         sequence.number,
                         truncate(&sequence.name, 20),
                         sequence.cues.len(),
+                        if active == Some(sequence.number) {
+                            "yes"
+                        } else {
+                            "-"
+                        },
                         last
                     ));
                 }
@@ -5692,6 +5847,25 @@ impl Engine {
         Ok(CommandOutcome::message(message))
     }
 
+    /// `Sequence <n> Select`: choose the active (main) sequence. This is a desk
+    /// selection, not a show edit: nothing is undone and the show is unchanged.
+    fn select_sequence(&mut self, number: u16) -> Result<CommandOutcome, CommandError> {
+        let Some(sequence) = self.show.sequence(number) else {
+            return Err(CommandError::with_hint(
+                format!("sequence {number} does not exist"),
+                "`Sequence` lists the stored sequences; store a cue first: `Store Cue 1`",
+            ));
+        };
+        let name = sequence.name.clone();
+        self.desk.main_sequence = Some(number);
+        self.desk_changed();
+        Ok(CommandOutcome::message(format!(
+            "Sequence {number} \"{name}\" is the active sequence"
+        )))
+    }
+
+    /// Bare `Go`, `Go-`, `Pause`, `Release` and `Go Cue` always address the
+    /// active (main) sequence. An explicit executor or sequence still wins.
     fn resolve_target(&self, reference: Option<PlaybackRef>) -> Result<Target, CommandError> {
         match reference {
             Some(PlaybackRef::Executor(number)) => {
@@ -5713,18 +5887,13 @@ impl Engine {
                 }
                 Ok(Target::Sequence(number))
             }
-            None => {
-                if let Some(executor) = self.show.executors_on(self.desk.page).next() {
-                    Ok(Target::executor(self.desk.page, executor.number))
-                } else if let Some(sequence) = self.show.sequences.first() {
-                    Ok(Target::Sequence(sequence.number))
-                } else {
-                    Err(CommandError::with_hint(
-                        "no playback to run",
-                        "store a cue and assign an executor: `Store Cue 1`, then `Assign Executor 1 Sequence 1`",
-                    ))
-                }
-            }
+            None => match self.active_sequence() {
+                Some(sequence) => Ok(Target::Sequence(sequence)),
+                None => Err(CommandError::with_hint(
+                    "no playback to run",
+                    "store a cue first: `Store Cue 1`",
+                )),
+            },
         }
     }
 
@@ -5810,20 +5979,60 @@ impl Engine {
             .go(&self.show, target, sequence_number, index, self.clock)
             .map_err(CommandError::new)?;
         self.refresh_playback();
+        Ok(CommandOutcome::message(
+            self.cue_started_message(target, &sequence, index),
+        ))
+    }
 
+    /// One started-cue message shared by `Go` and `Go Cue`.
+    fn cue_started_message(&self, target: Target, sequence: &Sequence, index: usize) -> String {
         let cue = &sequence.cues[index];
         let name = if cue.name.is_empty() {
             String::new()
         } else {
             format!(" \"{}\"", cue.name)
         };
-        Ok(CommandOutcome::message(format!(
+        format!(
             "{} → cue {}{name} (fade {}s, delay {}s)",
             target.label(),
             format_cue_number(cue.number),
             cue.fade,
             cue.delay
-        )))
+        )
+    }
+
+    /// `Go Cue <n>` / `Goto Cue <n>`: jump straight to a cue, defaulting to
+    /// the active (main) sequence like bare `Go`. The cue's own fade and delay
+    /// are used, and its state is reached from where the target is now.
+    fn playback_go_cue(
+        &mut self,
+        reference: Option<PlaybackRef>,
+        number: f64,
+    ) -> Result<CommandOutcome, CommandError> {
+        let target = self.resolve_target(reference)?;
+        let sequence_number = self.sequence_number_for(target)?;
+        let Some(sequence) = self.show.sequence(sequence_number).cloned() else {
+            return Err(CommandError::with_hint(
+                format!("sequence {sequence_number} does not exist"),
+                "store a cue first: `Store Cue 1`",
+            ));
+        };
+        let Some(index) = sequence.cue_index(number) else {
+            return Err(CommandError::with_hint(
+                format!(
+                    "sequence {sequence_number} has no cue {}",
+                    format_cue_number(number)
+                ),
+                format!("`Sequence {sequence_number}` lists its cues"),
+            ));
+        };
+        self.playback
+            .go(&self.show, target, sequence_number, index, self.clock)
+            .map_err(CommandError::new)?;
+        self.refresh_playback();
+        Ok(CommandOutcome::message(
+            self.cue_started_message(target, &sequence, index),
+        ))
     }
 
     fn playback_back(
@@ -8897,6 +9106,7 @@ pub const HELP: &[&str] = &[
     "Cue 2 Shield Pan [Off] / Shield      assert an attribute, or list the shields",
     "Cue 2 Move 5 / Cue 2 Copy 5 [Sequence 2]",
     "Cue 2 Show                           show the cue's absolute state",
+    "Cue 2 Name \"Intro\" / Fade 2 / Delay 0.5 / Mib On  edit a stored cue",
     "Cue 2 Trigger Go / Follow 1 / Time 2  retime a stored cue",
     "Cue 2 Timing ColorAdd_R Fade 0.5 [Delay 0] [Curve EaseOut]",
     "Cue 2 Timing ColorAdd_R / Timing / Timing ColorAdd_R Off",
@@ -8904,6 +9114,7 @@ pub const HELP: &[&str] = &[
     "Fixture 1 Default [Dimmer 50] / Default Dimmer Off  base look per fixture",
     "Home / Fixture 1 Home / Group 1 Home   recall the base look into the programmer",
     "Delete Cue 1 [Sequence 2] / Sequence [2]  delete or list cues",
+    "Sequence 2 Select                    make it the active sequence for Go",
     "Undo / Redo                            step through show edits",
     "Store Timecode 1 \"Song\" [Fps 25] [Source Mtc \"port\" | Osc]",
     "Timecode 1 Add 00:00:10:00 Sequence 1 Cue 2",
@@ -8918,7 +9129,8 @@ pub const HELP: &[&str] = &[
     "Executor 1 At 75 | Full | Off           executor master fader",
     "Executor 1 Mode Go | Fader | Flash | Solo",
     "Executor 1 Flash [Off] | Solo [Off]     hold or release a button",
-    "Go | Back | Pause | Release [Executor 1 | Sequence 1]",
+    "Go | Go- | Back | Pause | Release [Executor 1 | Sequence 1]",
+    "Go Cue 3 | Goto Cue 3                 jump in the active sequence",
     "Group 1 / Group 1 At 50 / Group 1 Full / Group 1 Off",
     "Store Group 1 \"Front\" / Delete Group 1 / Group",
     "World 1 / World All / Store World 1 \"Front\" / World",
@@ -10112,7 +10324,7 @@ mod tests {
         engine.execute("Clear All").unwrap();
         engine.execute("Assign Executor 1 Sequence 1").unwrap();
         engine.execute("Executor 1 At 50").unwrap();
-        engine.execute("Go").unwrap();
+        engine.execute("Go Executor 1").unwrap();
         engine.tick(start);
         assert_eq!(engine.render().slot(1, 1), Some(128));
 
@@ -13550,6 +13762,261 @@ mod tests {
         assert!(rows[1].running.is_none(), "cue 2 has not started");
         assert_eq!(rows[0].sequence, 1);
         assert_eq!(rows[0].trigger, "Go");
+    }
+
+    #[test]
+    fn bare_go_go_minus_and_go_cue_follow_the_active_sequence() {
+        let mut engine = engine();
+        let start = engine.clock();
+        engine.tick(start);
+
+        engine.execute("Fixture 1 At 20").unwrap();
+        engine.execute("Store Cue 1 \"Low\"").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Store Cue 2 \"High\"").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Fixture 1 At 50").unwrap();
+        engine.execute("Store Cue 1 Sequence 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+
+        assert_eq!(engine.active_sequence(), Some(1));
+        {
+            let listings = engine.listings();
+            assert_eq!(listings.active_sequence, Some(1));
+            assert_eq!(listings.playback.len(), 3);
+            assert_eq!(
+                listings.playback.iter().filter(|row| row.active).count(),
+                0,
+                "nothing is highlighted before the active sequence runs"
+            );
+            assert!(listings.pools.iter().any(|row| {
+                row.kind == "Sequence" && row.number == 1 && row.active && row.detail == "2 cues"
+            }));
+            assert!(listings.pools.iter().any(|row| {
+                row.kind == "Sequence" && row.number == 2 && !row.active && row.detail == "1 cue"
+            }));
+        }
+
+        engine.execute("Go").unwrap();
+        engine.tick(start + Duration::from_secs(1));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(51),
+            "bare Go starts cue 1 of sequence 1"
+        );
+        let rows = engine.playback_rows();
+        let active: Vec<_> = rows.iter().filter(|row| row.active).collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!((active[0].sequence, active[0].cue), (1, 1.0));
+
+        engine.execute("Go Cue 2").unwrap();
+        engine.tick(start + Duration::from_secs(2));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(204),
+            "Go Cue 2 jumps on the active sequence"
+        );
+        let active: Vec<_> = engine
+            .playback_rows()
+            .iter()
+            .filter(|row| row.active)
+            .map(|row| row.cue)
+            .collect();
+        assert_eq!(active, vec![2.0]);
+
+        engine.execute("Go-").unwrap();
+        engine.tick(start + Duration::from_secs(3));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(51),
+            "Go- steps back on the active sequence"
+        );
+
+        engine.execute("Sequence 2 Select").unwrap();
+        assert_eq!(engine.active_sequence(), Some(2));
+        assert!(
+            engine.playback_rows().iter().all(|row| !row.active),
+            "the old sequence's run is no longer the shown active cue"
+        );
+        assert!(engine
+            .pool_rows()
+            .iter()
+            .any(|row| row.kind == "Sequence" && row.number == 2 && row.active));
+        assert!(engine.execute("Sequence 3 Select").is_err());
+
+        engine.execute("Go Cue 1").unwrap();
+        engine.tick(start + Duration::from_secs(4));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(128),
+            "Go Cue 1 now jumps in the active sequence 2"
+        );
+        let active: Vec<_> = engine
+            .playback_rows()
+            .iter()
+            .filter(|row| row.active)
+            .map(|row| (row.sequence, row.cue))
+            .collect();
+        assert_eq!(active, vec![(2, 1.0)]);
+        let end = engine.execute("Go").unwrap();
+        assert!(end.lines[0].contains("last cue"), "{end:?}");
+        let start_of_two = engine.execute("Go-").unwrap();
+        assert!(
+            start_of_two.lines[0].contains("first cue"),
+            "{start_of_two:?}"
+        );
+
+        engine.execute("Go Cue 2 Sequence 1").unwrap();
+        engine.tick(start + Duration::from_secs(5));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(204),
+            "an explicit sequence still runs while another is active"
+        );
+        engine.execute("Sequence 1 Main").unwrap();
+        assert_eq!(engine.active_sequence(), Some(1));
+        let active: Vec<_> = engine
+            .playback_rows()
+            .iter()
+            .filter(|row| row.active)
+            .map(|row| (row.sequence, row.cue))
+            .collect();
+        assert_eq!(active, vec![(1, 2.0)]);
+        engine.execute("Select Sequence 2").unwrap();
+        assert_eq!(engine.active_sequence(), Some(2));
+    }
+
+    #[test]
+    fn cue_sheet_edits_set_the_stored_values_and_the_rows_read_them_back() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At 25").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Store Cue 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+
+        engine.execute("Cue 1 Name \"Opening\" Sequence 1").unwrap();
+        engine
+            .execute("Cue 1 Trigger Follow 1.5 Sequence 1")
+            .unwrap();
+        engine.execute("Cue 1 Fade 2.5 Sequence 1").unwrap();
+        engine.execute("Cue 1 Delay 0.5 Sequence 1").unwrap();
+        engine.execute("Cue 1 Mib On Sequence 1").unwrap();
+        engine.execute("Cue 2 Trigger Time 3 Sequence 1").unwrap();
+
+        let rows = engine.playback_rows();
+        let first = rows
+            .iter()
+            .find(|row| row.sequence == 1 && row.cue == 1.0)
+            .unwrap();
+        assert_eq!(first.cue_name, "Opening");
+        assert_eq!(first.trigger, "Follow 1.5s");
+        assert_eq!(first.trigger_kind, CueTriggerKind::Follow);
+        assert_eq!(first.trigger_time, 1.5);
+        assert_eq!(first.fade, 2.5);
+        assert_eq!(first.delay, 0.5);
+        assert!(first.mib);
+        let second = rows
+            .iter()
+            .find(|row| row.sequence == 1 && row.cue == 2.0)
+            .unwrap();
+        assert_eq!(second.trigger, "Time 3.0s");
+        assert_eq!(second.trigger_kind, CueTriggerKind::Time);
+        assert_eq!(second.trigger_time, 3.0);
+        assert!(!second.mib);
+
+        engine.execute("Cue 1 Trigger Go Sequence 1").unwrap();
+        engine.execute("Cue 1 Mib Off Sequence 1").unwrap();
+        engine.execute("Cue 1 Name \"\" Sequence 1").unwrap();
+        let rows = engine.playback_rows();
+        let first = rows.iter().find(|row| row.cue == 1.0).unwrap();
+        assert_eq!(first.trigger, "Go");
+        assert_eq!(first.trigger_kind, CueTriggerKind::Go);
+        assert_eq!(
+            first.trigger_time, 1.5,
+            "Go keeps the stored time so switching back does not lose it"
+        );
+        assert!(!first.mib);
+        assert_eq!(first.cue_name, "");
+
+        assert!(engine.execute("Cue 1 Fade -1 Sequence 1").is_err());
+        let error = engine
+            .execute("Cue 9 Name \"Nope\" Sequence 1")
+            .unwrap_err();
+        assert!(error.message.contains("no cue 9"), "{error}");
+        let error = engine.execute("Cue 1 Name \"X\" Sequence 9").unwrap_err();
+        assert!(error.message.contains("sequence 9"), "{error}");
+
+        engine.execute("Undo").unwrap();
+        assert_eq!(
+            engine.show.sequence(1).unwrap().cues[0].name,
+            "Opening",
+            "a cue field edit is one undo step"
+        );
+    }
+
+    #[test]
+    fn the_sequence_sheet_marks_at_most_one_cue_active_when_two_targets_run_one_sequence() {
+        let mut engine = engine();
+        let start = engine.clock();
+        engine.tick(start);
+        engine.execute("Fixture 1 At 20").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Store Cue 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Assign Executor 1 Sequence 1").unwrap();
+
+        engine.execute("Go").unwrap();
+        engine.tick(start + Duration::from_secs(1));
+        engine.execute("Go Executor 1").unwrap();
+        engine.tick(start + Duration::from_secs(2));
+        engine.execute("Go Executor 1").unwrap();
+
+        let rows = engine.playback_rows();
+        let active: Vec<_> = rows.iter().filter(|row| row.active).collect();
+        assert_eq!(
+            active.len(),
+            1,
+            "only one cue row is highlighted: {rows:#?}"
+        );
+        assert_eq!(active[0].cue, 2.0, "the newest run is the active cue");
+        assert!(rows
+            .iter()
+            .any(|row| row.cue == 1.0 && row.running.is_some()));
+        assert!(rows
+            .iter()
+            .any(|row| row.cue == 2.0 && row.running.is_some()));
+
+        engine.tick(start + Duration::from_secs(3));
+        let active: Vec<_> = engine
+            .playback_rows()
+            .into_iter()
+            .filter(|row| row.active)
+            .collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].cue, 2.0);
+    }
+
+    #[test]
+    fn storing_a_cue_after_undo_repairs_a_stale_main_sequence() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Store Cue 1 Sequence 1").unwrap();
+        assert_eq!(engine.desk.main_sequence, Some(1));
+
+        engine.execute("Undo").unwrap();
+        assert!(engine.show.sequence(1).is_none());
+        engine.execute("Store Cue 1 Sequence 2").unwrap();
+        assert!(engine.show.sequence(1).is_none());
+        assert_eq!(engine.desk.main_sequence, Some(2));
+        assert_eq!(engine.active_sequence(), Some(2));
+        assert!(engine
+            .pool_rows()
+            .iter()
+            .any(|row| row.kind == "Sequence" && row.number == 2 && row.active));
     }
 
     #[test]

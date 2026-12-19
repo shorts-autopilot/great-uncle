@@ -6,6 +6,7 @@
 //! this model.
 
 pub mod encoder;
+pub mod input;
 pub mod model;
 pub mod patch;
 pub mod view3d;

@@ -154,9 +154,9 @@ cannot spend the whole UI thread on snapshots.
   unchanged; two snapshots at the same revision are equal; a running fade makes
   consecutive snapshots differ only in levels.
 - **desktop model** (headless) — a fader drag maps 0..1 to `0..100%` command
-  text with a 5% keyboard step; a click on a cue row produces `Go Sequence 1`;
-  pane switching does not execute anything; the command line echoes every
-  widget action.
+  text with a 5% keyboard step; selecting a Sequence row in Pools produces
+  `Sequence 1 Select`; pane switching does not execute anything; the command
+  line echoes every widget action.
 - **no-drift** — a test asserts the desktop crate does not depend on
   `engine::render`, `playback` or `timecode` directly (only `openlight-app`),
   which is the structural guard against a second implementation.

@@ -126,9 +126,11 @@ impl WindowKind {
             WindowKind::ThreeD => "The rig on a lit stage, seen from any angle",
             WindowKind::EncoderBar => "Four encoder wheels for the selected fixtures",
             WindowKind::FixtureSheet => "Every fixture's current parameter values",
-            WindowKind::SequenceSheet => "Cues, triggers, timings and values",
+            WindowKind::SequenceSheet => {
+                "Cues in the active sequence: No, Name, Trig, Fade, Delay, MIB"
+            }
             WindowKind::Playbacks => "Nine executor faders and the grand master",
-            WindowKind::Pools => "Presets, groups, worlds, filters and effects",
+            WindowKind::Pools => "Sequences, presets, groups, worlds, filters and effects",
             WindowKind::Presets => "The preset pool",
             WindowKind::Groups => "Stored fixture groups",
             WindowKind::Worlds => "Stored worlds",
@@ -172,13 +174,12 @@ impl WindowKind {
 
     /// The smallest useful size, in grid cells. Panes clip or scroll their
     /// content, so most shrink to two by two cells and the single-line command
-    /// and status panes to two by one. The Fixture Sheet keeps four columns so
-    /// its frozen labels still leave a parameter column, the Sequence Sheet
-    /// keeps three, and the Encoder Bar keeps four for its eight tabs.
+    /// and status panes to two by one. The Fixture Sheet and Sequence Sheet
+    /// keep four cells so their frozen columns leave a table column in view,
+    /// and the Encoder Bar keeps four for its eight tabs.
     pub fn min_size(self) -> (u16, u16) {
         match self {
-            WindowKind::FixtureSheet | WindowKind::EncoderBar => (4, 2),
-            WindowKind::SequenceSheet => (3, 2),
+            WindowKind::FixtureSheet | WindowKind::EncoderBar | WindowKind::SequenceSheet => (4, 2),
             WindowKind::CommandLine | WindowKind::RunningPlaybacks | WindowKind::Status => (2, 1),
             WindowKind::ThreeD
             | WindowKind::Playbacks

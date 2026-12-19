@@ -29,17 +29,15 @@ The 19 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent. Most
 windows shrink to 2 × 2 cells, the Command Line, Running Playbacks and Status
-to 2 × 1, the Sequence Sheet to 3 × 2, and the Fixture Sheet and Encoder Bar to
-4 × 2. A long title truncates before the close button, the command prompt drops
+to 2 × 1, and the Fixture Sheet, Sequence Sheet and Encoder Bar to 4 × 2. A long title truncates before the close button, the command prompt drops
 its prefix and shrinks its Please button in a narrow tile, the Fixture Sheet
 narrows its Name column to keep a parameter column visible, and the Patch footer
 and list panes scroll or resize so their controls stay reachable.
 
 Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
 `listings.sheet_table`, the patch table from `listings.sheet` and
-`listings.types`, the sequence sheet from
-`listings.playback`,
-the five pool views from `listings.pools`, the timecode viewer from
+`listings.types`, the sequence sheet from `listings.playback` filtered by
+`listings.active_sequence`, the five pool views from `listings.pools`, the timecode viewer from
 `listings.timecode`, the 3D Viewer from `listings.rig`, the Encoder Bar from
 `listings.sheet_table` and the selection, Status from `listings.status`, the
 DMX sheet from `frame`, and the master, playback and running views from `desk`
@@ -97,6 +95,23 @@ terms: pan and tilt in degrees with 0° in the middle, intensities in percent,
 and a wheel as the name of the set it is in. Its header row and its Name, FID
 and Patch columns are painted over the scrolling body, so both stay in view
 while the rig is panned in either direction.
+
+The Sequence Sheet is one table of the active (main) sequence, built like the
+Fixture Sheet: a row for every cue with No, Name, Trig, Fade, Delay and MIB
+columns, a frozen header row and frozen No column, and the currently running
+cue's row filled blue. A thin line above the table names the active sequence
+and marks it main; if the same sequence runs on two targets, the run that
+started last supplies the highlighted row. Right-clicking a Name, Trig, Fade,
+Delay or MIB cell
+opens the shared input dialog with the stored value, a value field, a keypad
+or trigger/On/Off controls, and a preset column on the right filtered to the
+pool that applies to the value. Cue fields have no preset pool, so that column
+shows "No presets apply to this value." Please or Enter runs one explicit
+`Cue <n> … Sequence <n>` command; Escape or Cancel closes the dialog without a
+change. The Pools window lists every sequence in the Sequences pool: the
+active one is marked `active` and the others offer `Select`, which runs
+`Sequence <n> Select`. Bare `Go`, `Go-` and `Go Cue <n>` play the active
+sequence; an explicit sequence or executor still wins.
 
 The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
 cells) that can be resized down to 4 × 2, dragged and closed like any window.
@@ -220,7 +235,8 @@ drag produces `Executor 1 At 63`, not a field write. The model in
 
 - a 0..1 fader position maps to a whole 0..100 % command;
 - a keyboard step is 5 % and clamps at both ends;
-- a cue-row click produces `Go Sequence 1`;
+- selecting a Sequence row in Pools produces `Sequence 1 Select`, and a
+  right-clicked cue field produces one `Cue 1 Fade 2.5 Sequence 1` command;
 - adding, removing or resizing a window executes nothing;
 - adding a window chooses the clicked cell when it fits and otherwise the first
   free grid slot, and never overlaps another window;

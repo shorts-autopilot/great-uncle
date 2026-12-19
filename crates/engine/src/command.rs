@@ -435,6 +435,16 @@ pub enum Command {
         number: f64,
         trigger: TriggerArg,
     },
+    /// `Cue 2 Name "Intro"`, `Fade 2`, `Delay 0.5`, `Mib On`: edit a stored
+    /// cue's settings without capturing the programmer.
+    CueSet {
+        sequence: u16,
+        number: f64,
+        name: Option<String>,
+        fade: Option<f64>,
+        delay: Option<f64>,
+        mib: Option<bool>,
+    },
     /// `Cue 2 Timing ColorAdd_R Fade 0.5 …`: per-attribute timing. With no
     /// attribute and no clauses it lists the cue's timing table.
     CueTiming {
@@ -519,6 +529,10 @@ pub enum Command {
     },
     ListSequences {
         only: Option<u16>,
+    },
+    /// `Sequence 2 Select`: make a sequence the active (main) sequence.
+    SelectSequence {
+        number: u16,
     },
     AssignExecutor {
         /// `Assign Page 2 Executor 1 …`; `None` is the active page.
@@ -698,6 +712,12 @@ pub enum Command {
     Go {
         target: Option<PlaybackRef>,
     },
+    /// `Go Cue 3 [Sequence 2 | Executor 1]` / `Goto Cue 3`: jump straight to a
+    /// cue, defaulting to the active (main) sequence like bare `Go`.
+    GoCue {
+        target: Option<PlaybackRef>,
+        number: f64,
+    },
     Back {
         target: Option<PlaybackRef>,
     },
@@ -807,6 +827,7 @@ impl Command {
             | Command::ListPages
             | Command::SetPage { .. }
             | Command::StepPage { .. }
+            | Command::SelectSequence { .. }
             | Command::ListMatricks
             | Command::ListAlign
             | Command::SetAlignTransition { transition: None }
@@ -1542,9 +1563,35 @@ impl Parser<'_> {
             return self.assign();
         }
         if word.eq_ignore_ascii_case("go") {
+            if self.eat_word("cue") {
+                let number = self.cue_number()?;
+                let target = self.playback_ref()?;
+                self.expect_end()?;
+                return Ok(Command::GoCue { target, number });
+            }
             let target = self.playback_ref()?;
             self.expect_end()?;
             return Ok(Command::Go { target });
+        }
+        if word.eq_ignore_ascii_case("goto") || word.eq_ignore_ascii_case("got") {
+            if !self.eat_word("cue") {
+                return Err(CommandError::with_hint(
+                    format!(
+                        "expected `Cue`, got {}",
+                        self.peek().cloned().unwrap_or(Token::Word(String::new()))
+                    ),
+                    "use `Goto Cue 3`, `Go Cue 3` or `Go Sequence 1`",
+                ));
+            }
+            let number = self.cue_number()?;
+            let target = self.playback_ref()?;
+            self.expect_end()?;
+            return Ok(Command::GoCue { target, number });
+        }
+        if word.eq_ignore_ascii_case("go-") {
+            let target = self.playback_ref()?;
+            self.expect_end()?;
+            return Ok(Command::Back { target });
         }
         if word.eq_ignore_ascii_case("back") {
             let target = self.playback_ref()?;
@@ -1577,8 +1624,19 @@ impl Parser<'_> {
             } else {
                 None
             };
+            if let Some(number) = only {
+                if self.eat_word("select") || self.eat_word("main") {
+                    self.expect_end()?;
+                    return Ok(Command::SelectSequence { number });
+                }
+            }
             self.expect_end()?;
             return Ok(Command::ListSequences { only });
+        }
+        if word.eq_ignore_ascii_case("select") && self.eat_word("sequence") {
+            let number = self.whole_number("sequence number")?;
+            self.expect_end()?;
+            return Ok(Command::SelectSequence { number });
         }
         if word.eq_ignore_ascii_case("executor") || word.eq_ignore_ascii_case("executors") {
             return self.executor();
@@ -3477,6 +3535,78 @@ impl Parser<'_> {
     /// rather than a re-store that captures values.
     fn cue_command(&mut self) -> Result<Command, CommandError> {
         let number = self.cue_number()?;
+        if self.eat_word("name") {
+            let name = match self.bump() {
+                Some(Token::Quoted(name)) => name,
+                Some(Token::Word(word)) => word,
+                Some(other) => {
+                    return Err(CommandError::with_hint(
+                        format!("expected a cue name, got {other}"),
+                        "use `Cue 2 Name \"Intro\"`; use \"\" to clear the name",
+                    ))
+                }
+                None => {
+                    return Err(CommandError::with_hint(
+                        "expected a cue name",
+                        "use `Cue 2 Name \"Intro\"`; use \"\" to clear the name",
+                    ))
+                }
+            };
+            let sequence = self.sequence_suffix()?;
+            self.expect_end()?;
+            return Ok(Command::CueSet {
+                sequence,
+                number,
+                name: Some(name),
+                fade: None,
+                delay: None,
+                mib: None,
+            });
+        }
+        if self.eat_word("fade") {
+            let fade = self.seconds("fade")?;
+            let sequence = self.sequence_suffix()?;
+            self.expect_end()?;
+            return Ok(Command::CueSet {
+                sequence,
+                number,
+                name: None,
+                fade: Some(fade),
+                delay: None,
+                mib: None,
+            });
+        }
+        if self.eat_word("delay") {
+            let delay = self.seconds("delay")?;
+            let sequence = self.sequence_suffix()?;
+            self.expect_end()?;
+            return Ok(Command::CueSet {
+                sequence,
+                number,
+                name: None,
+                fade: None,
+                delay: Some(delay),
+                mib: None,
+            });
+        }
+        if self.eat_word("mib") {
+            let mib = if self.eat_word("off") {
+                false
+            } else {
+                self.eat_word("on");
+                true
+            };
+            let sequence = self.sequence_suffix()?;
+            self.expect_end()?;
+            return Ok(Command::CueSet {
+                sequence,
+                number,
+                name: None,
+                fade: None,
+                delay: None,
+                mib: Some(mib),
+            });
+        }
         if self.eat_word("trigger") {
             let trigger = self.trigger()?;
             let sequence = self.sequence_suffix()?;
@@ -3612,7 +3742,7 @@ impl Parser<'_> {
         }
         Err(CommandError::with_hint(
             format!("cue {number} needs an action"),
-            "use `Cue 2 Show`, `Cue 2 Trigger Follow 1.5`, `Cue 2 Timing ColorAdd_R Fade 0.5`, or `Sequence 1` to list the cues",
+            "use `Cue 2 Name \"Intro\"`, `Cue 2 Fade 2`, `Cue 2 Trigger Follow 1.5`, `Cue 2 Timing ColorAdd_R Fade 0.5`, or `Sequence 1` to list the cues",
         ))
     }
 
@@ -4612,6 +4742,133 @@ mod tests {
                 name: Some("Gig".into())
             }
         );
+    }
+
+    #[test]
+    fn parses_active_sequence_and_cue_field_commands() {
+        assert_eq!(command("Go-"), Command::Back { target: None });
+        assert_eq!(
+            command("Go- Executor 2"),
+            Command::Back {
+                target: Some(PlaybackRef::Executor(2))
+            }
+        );
+        assert_eq!(
+            command("Go Cue 3"),
+            Command::GoCue {
+                target: None,
+                number: 3.0
+            }
+        );
+        assert_eq!(
+            command("Go Cue 1.5 Sequence 2"),
+            Command::GoCue {
+                target: Some(PlaybackRef::Sequence(2)),
+                number: 1.5
+            }
+        );
+        assert_eq!(
+            command("Goto Cue 3 Executor 1"),
+            Command::GoCue {
+                target: Some(PlaybackRef::Executor(1)),
+                number: 3.0
+            }
+        );
+        assert_eq!(
+            command("Sequence 2 Select"),
+            Command::SelectSequence { number: 2 }
+        );
+        assert_eq!(
+            command("Sequence 2 Main"),
+            Command::SelectSequence { number: 2 }
+        );
+        assert_eq!(
+            command("Select Sequence 2"),
+            Command::SelectSequence { number: 2 }
+        );
+        assert_eq!(
+            command("Sequence 2"),
+            Command::ListSequences { only: Some(2) }
+        );
+        assert!(!Command::SelectSequence { number: 2 }.mutates());
+        assert_eq!(
+            command("Cue 1.5 Name \"Look \\\"A\\\"\" Sequence 2"),
+            Command::CueSet {
+                sequence: 2,
+                number: 1.5,
+                name: Some("Look \"A\"".into()),
+                fade: None,
+                delay: None,
+                mib: None
+            }
+        );
+        assert_eq!(
+            command("Cue 1 Name \"\""),
+            Command::CueSet {
+                sequence: 1,
+                number: 1.0,
+                name: Some(String::new()),
+                fade: None,
+                delay: None,
+                mib: None
+            }
+        );
+        assert_eq!(
+            command("Cue 2 Fade 2.5 Sequence 3"),
+            Command::CueSet {
+                sequence: 3,
+                number: 2.0,
+                name: None,
+                fade: Some(2.5),
+                delay: None,
+                mib: None
+            }
+        );
+        assert_eq!(
+            command("Cue 2 Delay 0.5"),
+            Command::CueSet {
+                sequence: 1,
+                number: 2.0,
+                name: None,
+                fade: None,
+                delay: Some(0.5),
+                mib: None
+            }
+        );
+        assert_eq!(
+            command("Cue 2 Mib On"),
+            Command::CueSet {
+                sequence: 1,
+                number: 2.0,
+                name: None,
+                fade: None,
+                delay: None,
+                mib: Some(true)
+            }
+        );
+        assert_eq!(
+            command("Cue 2 Mib Off Sequence 2"),
+            Command::CueSet {
+                sequence: 2,
+                number: 2.0,
+                name: None,
+                fade: None,
+                delay: None,
+                mib: Some(false)
+            }
+        );
+        assert!(Command::CueSet {
+            sequence: 1,
+            number: 1.0,
+            name: Some("x".into()),
+            fade: None,
+            delay: None,
+            mib: None
+        }
+        .mutates());
+        assert!(error("Cue 2 Fade -1").message.contains("positive"));
+        assert!(error("Cue 2 Name").message.contains("cue name"));
+        assert!(error("Go- Sequence").message.contains("sequence number"));
     }
 
     #[test]

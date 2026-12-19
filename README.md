@@ -98,6 +98,11 @@ right drag pans, and each window keeps its own session-only camera. The
 **Encoder Bar** tile has eight feature tabs over four encoder display boxes;
 scrolling or dragging an active virtual wheel sends the existing `At
 <attribute> <percent>` command for the selection, with unused boxes greyed. The
+**Sequence Sheet** tile is a table of the active (main) sequence's cues — No,
+Name, Trig, Fade, Delay and MIB — with the running cue row in blue; right-click
+an editable cell to use the shared input dialog, and the Pools window marks
+the active sequence and offers `Select` for the others. Bare `Go`, `Go-` and
+`Go Cue n` play the active sequence. The
 layout model behind it — placement, non-overlap, title-bar drag, corner resize,
 close and the 19-window catalogue — is headless-tested. The terminal shell
 stays the default for headless boxes, and the window build is feature-gated so
@@ -106,7 +111,7 @@ tests and the MSRV job need no display.
 ## Quick start
 
 ```bash
-cargo test --workspace            # 746 tests, no hardware needed
+cargo test --workspace            # 757 tests, no hardware needed
 cargo run -p openlight-console    # interactive console
 cargo run -p openlight-console -- --ui   # full-screen terminal shell
 cargo run -p openlight-desktop --features gui   # native window

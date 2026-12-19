@@ -39,20 +39,15 @@ pub fn fader_command(executor: u16, position: f64) -> String {
     }
 }
 
-/// The command a click on a cue row appends: `Go` plays the next cue of that
-/// sequence; the row is a way into the list, not a jump.
-pub fn cue_command(sequence: u16) -> String {
-    format!("Go Sequence {sequence}")
-}
-
-/// One of `Go`, `Back`, `Pause` or `Release` for a sequence.
-pub fn playback_command(sequence: u16, action: &str) -> String {
-    format!("{action} Sequence {sequence}")
+/// The command that makes a sequence the active (main) sequence.
+pub fn select_sequence_command(sequence: u16) -> String {
+    format!("Sequence {sequence} Select")
 }
 
 /// The command an action on a pool row writes.
 pub fn pool_command(kind: &str, number: u16, detail: &str, active: bool) -> String {
     match kind {
+        "Sequence" => select_sequence_command(number),
         "Preset" => format!("At Preset {detail} {number}"),
         "Group" => format!("Group {number}"),
         "World" => {
@@ -99,8 +94,6 @@ pub struct Model {
     pub error: bool,
     /// Widget actions in order, for the command line's echo.
     pub echo: Vec<String>,
-    /// The sequence whose transport buttons the Sequence Sheet shows.
-    pub selected_sequence: Option<u16>,
     /// Bounded command history for the Command Line History window.
     pub history: Vec<CommandHistory>,
     /// Set when an action ran; the window rebuilds its snapshot then.
@@ -115,7 +108,6 @@ impl Default for Model {
             message: "Ready. Add a window or type `Help` for commands.".into(),
             error: false,
             echo: Vec::new(),
-            selected_sequence: None,
             history: Vec::new(),
             dirty: false,
         }
@@ -217,12 +209,6 @@ impl Model {
         self.act(app, command)
     }
 
-    /// Choose the sequence whose transport buttons are shown, without running
-    /// anything.
-    pub fn select_sequence(&mut self, sequence: u16) {
-        self.selected_sequence = Some(sequence);
-    }
-
     pub fn drag_fader(
         &mut self,
         app: &App,
@@ -291,11 +277,12 @@ mod tests {
     }
 
     #[test]
-    fn a_cue_row_and_a_transport_key_map_to_commands() {
-        assert_eq!(cue_command(1), "Go Sequence 1");
-        assert_eq!(cue_command(4), "Go Sequence 4");
-        assert_eq!(playback_command(1, "Back"), "Back Sequence 1");
-        assert_eq!(playback_command(4, "Release"), "Release Sequence 4");
+    fn sequence_pool_rows_select_the_active_sequence() {
+        assert_eq!(select_sequence_command(1), "Sequence 1 Select");
+        assert_eq!(
+            pool_command("Sequence", 4, "2 cues", false),
+            "Sequence 4 Select"
+        );
     }
 
     #[test]
@@ -314,18 +301,6 @@ mod tests {
             "Delete Preset Color 2"
         );
         assert_eq!(delete_command("Group", 2, ""), "Delete Group 2");
-    }
-
-    #[test]
-    fn selecting_a_sequence_runs_nothing() {
-        let app = app();
-        let revision = app.revision();
-        let mut model = Model::new();
-        model.select_sequence(4);
-        assert_eq!(model.selected_sequence, Some(4));
-        assert!(model.echo.is_empty());
-        assert_eq!(app.revision(), revision);
-        assert!(!model.take_dirty());
     }
 
     #[test]
