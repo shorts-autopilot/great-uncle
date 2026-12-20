@@ -472,6 +472,10 @@ pub struct Run {
     pub cue_number: f64,
     from: Levels,
     to: Levels,
+    /// The cue's own state, exactly as stored and tracked. The run settles
+    /// here, so home values filled into an endpoint never stay pinned in the
+    /// playback output after the fade.
+    target: Levels,
     /// The per-attribute fade plan. Empty when every lane would move with the
     /// cue's own fade and delay at `Linear`, in which case the single blend is
     /// evaluated instead.
@@ -526,6 +530,10 @@ impl Run {
             return self.levels_at_progress(self.progress(now));
         }
         let elapsed = now.saturating_duration_since(self.start);
+        // Once every lane has finished, the run holds the cue's own state.
+        if self.progress(now) >= 1.0 {
+            return self.target.clone();
+        }
         let mut levels = self.to.clone();
         for lane in &self.lanes {
             levels.set(lane.fixture, &lane.attribute, lane.value_at(elapsed));
@@ -542,7 +550,7 @@ impl Run {
             return self.from.clone();
         }
         if progress >= 1.0 {
-            return self.to.clone();
+            return self.target.clone();
         }
         Levels::blend(&self.from, &self.to, progress)
     }
@@ -552,6 +560,9 @@ impl Run {
             return self.levels_at_progress(fraction);
         }
         let fraction = clamp_fraction(fraction);
+        if fraction >= 1.0 {
+            return self.target.clone();
+        }
         let mut levels = self.to.clone();
         for lane in &self.lanes {
             let value = if fraction <= 0.0 {
@@ -667,7 +678,9 @@ impl Playback {
             Some(run) => run.levels_at(now),
             None => Levels::new(),
         };
-        let to = sequence.state_at(cue_index);
+        let mut to = sequence.state_at(cue_index);
+        let target_state = to.clone();
+        fill_home_endpoints(show, &mut from, &mut to);
         if cue.mib {
             snap_non_intensity(&mut from, &to);
         }
@@ -678,6 +691,7 @@ impl Playback {
                 cue_number: cue.number,
                 from,
                 to,
+                target: target_state,
                 lanes,
                 start: now,
                 delay: seconds(cue.delay),
@@ -943,6 +957,46 @@ fn build_lanes(cue: &Cue, from: &Levels, to: &Levels) -> Vec<Lane> {
     lanes
 }
 
+/// Give every attribute either side of a fade its true endpoint.
+///
+/// The stage draws an attribute that no playback or programmer holds at its
+/// home value. A fade where only one side names an attribute (a cue that does
+/// not store colour, or a list started from idle) must therefore start or end
+/// at that same home value: treating the missing side as zero makes the look
+/// jump when the run starts or settles, for example a colour that is home
+/// white at the cue boundary fading to black and then snapping back to white.
+/// Only the run's two endpoints are filled: the run still settles on the cue's
+/// own state, so the home values never stay pinned in the playback output.
+fn fill_home_endpoints(show: &Show, from: &mut Levels, to: &mut Levels) {
+    let mut union = from.clone();
+    union.overlay(to);
+    let keys: Vec<(u16, String)> = union
+        .fixtures()
+        .flat_map(|(fixture, attributes)| {
+            attributes
+                .keys()
+                .map(move |attribute| (fixture, attribute.clone()))
+        })
+        .collect();
+    for (fixture, attribute) in keys {
+        let missing_from = from.get(fixture, &attribute).is_none();
+        let missing_to = to.get(fixture, &attribute).is_none();
+        if !missing_from && !missing_to {
+            continue;
+        }
+        let Some(patched) = show.fixture(fixture) else {
+            continue;
+        };
+        let home = show.home_level(patched, &attribute);
+        if missing_from {
+            from.set(fixture, &attribute, home);
+        }
+        if missing_to {
+            to.set(fixture, &attribute, home);
+        }
+    }
+}
+
 /// Move-in-black: for every fixture that is dark in `from`, replace the
 /// non-intensity attributes with the target values before the fade is built, so
 /// they are constant for the whole transition. Intensity is left alone and
@@ -1168,6 +1222,7 @@ mod tests {
     #[test]
     fn move_in_black_leaves_a_lit_fixture_fading() {
         let mut show = demo_show();
+        let red_off = levels(&[(1, "Dimmer", 1.0), (1, "ColorAdd_R", 0.0)]);
         show.sequences.push(Sequence {
             number: 1,
             name: "Main".into(),
@@ -1175,11 +1230,7 @@ mod tests {
                 cue(1.0, 0.0, levels(&[(1, "Dimmer", 1.0)])),
                 Cue {
                     mib: true,
-                    ..cue(
-                        2.0,
-                        1.0,
-                        levels(&[(1, "Dimmer", 1.0), (1, "ColorAdd_R", 1.0)]),
-                    )
+                    ..cue(2.0, 1.0, red_off)
                 },
             ],
         });
@@ -1193,7 +1244,11 @@ mod tests {
             .unwrap();
         let run = playback.run(Target::Sequence(1)).unwrap();
         let half = run.levels_at(start + Duration::from_millis(500));
-        assert_eq!(half.get(1, "ColorAdd_R"), Some(0.5));
+        assert_eq!(
+            half.get(1, "ColorAdd_R"),
+            Some(0.5),
+            "a lit fixture fades from its home red to off"
+        );
     }
 
     #[test]
@@ -1832,9 +1887,170 @@ mod tests {
     }
 
     #[test]
+    fn every_value_fades_between_cues_including_colour() {
+        let mut show = demo_show();
+        show.sequences.push(Sequence {
+            number: 1,
+            name: "Colour".into(),
+            cues: vec![
+                cue(
+                    1.0,
+                    0.0,
+                    levels(&[
+                        (1, "Dimmer", 1.0),
+                        (1, "ColorAdd_R", 1.0),
+                        (1, "ColorAdd_G", 0.0),
+                        (1, "ColorAdd_B", 0.0),
+                    ]),
+                ),
+                cue(
+                    2.0,
+                    2.0,
+                    levels(&[(1, "ColorAdd_R", 0.0), (1, "ColorAdd_B", 1.0)]),
+                ),
+            ],
+        });
+        let start = Instant::now();
+        let mut playback = Playback::new();
+        playback
+            .go(&show, Target::Sequence(1), 1, 0, start)
+            .unwrap();
+        playback
+            .go(&show, Target::Sequence(1), 1, 1, start)
+            .unwrap();
+        let half = playback
+            .run(Target::Sequence(1))
+            .unwrap()
+            .levels_at(start + Duration::from_secs(1));
+        assert_eq!(half.get(1, "ColorAdd_R"), Some(0.5), "red fades out");
+        assert_eq!(half.get(1, "ColorAdd_G"), Some(0.0));
+        assert_eq!(half.get(1, "ColorAdd_B"), Some(0.5), "blue fades in");
+        assert_eq!(
+            half.get(1, "Dimmer"),
+            Some(1.0),
+            "unchanged intensity holds"
+        );
+    }
+
+    #[test]
+    fn a_fade_from_a_cue_without_colour_starts_at_the_home_colour() {
+        let mut show = demo_show();
+        let home = show.home_level(show.fixture(1).unwrap(), "ColorAdd_G");
+        assert!(home > 0.0, "an additive colour homes at white, not zero");
+        show.sequences.push(Sequence {
+            number: 1,
+            name: "Colour".into(),
+            cues: vec![
+                cue(1.0, 0.0, levels(&[(1, "Dimmer", 1.0)])),
+                cue(
+                    2.0,
+                    2.0,
+                    levels(&[
+                        (1, "Dimmer", 1.0),
+                        (1, "ColorAdd_R", 1.0),
+                        (1, "ColorAdd_G", 0.0),
+                        (1, "ColorAdd_B", 0.0),
+                    ]),
+                ),
+            ],
+        });
+        let start = Instant::now();
+        let mut playback = Playback::new();
+        playback
+            .go(&show, Target::Sequence(1), 1, 0, start)
+            .unwrap();
+        playback
+            .go(&show, Target::Sequence(1), 1, 1, start)
+            .unwrap();
+        let run = playback.run(Target::Sequence(1)).unwrap();
+        let begin = run.levels_at(start);
+        assert_eq!(begin.get(1, "ColorAdd_R"), Some(1.0), "red starts at home");
+        assert_eq!(
+            begin.get(1, "ColorAdd_G"),
+            Some(home),
+            "green starts at home"
+        );
+        assert_eq!(
+            begin.get(1, "ColorAdd_B"),
+            Some(home),
+            "blue starts at home"
+        );
+        let half = run.levels_at(start + Duration::from_secs(1));
+        assert_eq!(half.get(1, "ColorAdd_R"), Some(1.0), "red holds");
+        assert!(
+            (half.get(1, "ColorAdd_G").unwrap() - home * 0.5).abs() < 1e-9,
+            "green fades from home white to off: {:?}",
+            half.get(1, "ColorAdd_G")
+        );
+        assert!(
+            (half.get(1, "ColorAdd_B").unwrap() - home * 0.5).abs() < 1e-9,
+            "blue fades from home white to off: {:?}",
+            half.get(1, "ColorAdd_B")
+        );
+        let end = run.levels_at(start + Duration::from_secs(2));
+        assert_eq!(end.get(1, "ColorAdd_G"), Some(0.0));
+        assert_eq!(end.get(1, "ColorAdd_B"), Some(0.0));
+    }
+
+    #[test]
+    fn a_fade_to_a_cue_without_colour_ends_at_the_home_colour() {
+        let mut show = demo_show();
+        let red = cue(
+            1.0,
+            0.0,
+            levels(&[
+                (1, "Dimmer", 1.0),
+                (1, "ColorAdd_R", 1.0),
+                (1, "ColorAdd_G", 0.0),
+                (1, "ColorAdd_B", 0.0),
+            ]),
+        );
+        // A cue stored without colour, as `Block` plus `Replace` leaves it:
+        // its state names the dimmer only, so the stage draws home colour.
+        let dark = Cue {
+            blocked: true,
+            ..cue(2.0, 2.0, levels(&[(1, "Dimmer", 1.0)]))
+        };
+        show.sequences.push(Sequence {
+            number: 1,
+            name: "Colour".into(),
+            cues: vec![red, dark],
+        });
+        let start = Instant::now();
+        let mut playback = Playback::new();
+        playback
+            .go(&show, Target::Sequence(1), 1, 0, start)
+            .unwrap();
+        playback
+            .go(&show, Target::Sequence(1), 1, 1, start)
+            .unwrap();
+        let run = playback.run(Target::Sequence(1)).unwrap();
+        let half = run.levels_at(start + Duration::from_secs(1));
+        assert_eq!(half.get(1, "ColorAdd_R"), Some(1.0), "red holds to home");
+        assert!((half.get(1, "ColorAdd_G").unwrap() - 0.5).abs() < 1e-9);
+        assert!((half.get(1, "ColorAdd_B").unwrap() - 0.5).abs() < 1e-9);
+        let almost = run.levels_at(start + Duration::from_millis(1_990));
+        assert!(
+            almost.get(1, "ColorAdd_G").unwrap() > 0.99,
+            "the last tick before the end is already at home: {:?}",
+            almost.get(1, "ColorAdd_G")
+        );
+        let end = run.levels_at(start + Duration::from_secs(5));
+        assert_eq!(
+            end,
+            show.sequences[0].state_at(1),
+            "the run settles on the cue's own state, not the filled endpoint"
+        );
+    }
+
+    #[test]
     fn a_plain_cue_blends_exactly_like_a_single_fade() {
         let mut show = demo_show();
-        let from = levels(&[(1, "Dimmer", 0.0), (1, "ColorAdd_B", 1.0)]);
+        let mut from = levels(&[(1, "Dimmer", 0.0), (1, "ColorAdd_B", 1.0)]);
+        // Red is not named by either cue, so the fade starts and ends on its
+        // home value: the single blend uses that same endpoint.
+        let red_home = show.home_level(show.fixture(1).unwrap(), "ColorAdd_R");
+        from.set(1, "ColorAdd_R", red_home);
         let to = levels(&[(1, "Dimmer", 1.0), (1, "ColorAdd_R", 0.25)]);
         let delta = to.difference(&from);
         show.sequences.push(Sequence {

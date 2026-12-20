@@ -13624,6 +13624,145 @@ mod tests {
     }
 
     #[test]
+    fn every_value_fades_between_stored_cues_including_colour() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Fixture 1 Color Red").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Fixture 1 Color Blue").unwrap();
+        engine.execute("Store Cue 2 Fade 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        let start = engine.clock();
+        engine.tick(start + Duration::from_secs(1));
+        let row = &engine.listings().rig[0];
+        assert!(
+            row.color.r > 0.0 && row.color.r < 1.0,
+            "red is moving: {:?}",
+            row.color
+        );
+        assert!(
+            row.color.b > 0.0 && row.color.b < 1.0,
+            "blue is moving: {:?}",
+            row.color
+        );
+        assert!(row.color.g.abs() < 1e-9, "green stays off: {:?}", row.color);
+        let cells = &engine.listings().sheet[0].cells;
+        for cell in cells {
+            if cell.key.starts_with("Color") {
+                assert!(
+                    (cell.value.level - cell.value.base_level).abs() < 1e-9,
+                    "{}",
+                    cell.key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_colour_fade_from_an_uncoloured_cue_moves_through_the_home_white() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Fixture 1 Color Red").unwrap();
+        engine.execute("Store Cue 2 Fade 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        let start = engine.clock();
+        let white = engine.rig_rows()[0].color;
+        assert!(
+            (white.r - 1.0).abs() < 1e-9
+                && (white.g - 1.0).abs() < 1e-9
+                && (white.b - 1.0).abs() < 1e-9,
+            "cue 1 shows the home white: {white:?}"
+        );
+        engine.tick(start + Duration::from_secs(1));
+        let half = engine.rig_rows()[0].color;
+        assert!((half.r - 1.0).abs() < 1e-9, "red holds: {half:?}");
+        assert!(
+            (half.g - 0.5).abs() < 1e-6 && (half.b - 0.5).abs() < 1e-6,
+            "green and blue fade from white to off: {half:?}"
+        );
+        engine.tick(start + Duration::from_secs(2));
+        let red = engine.rig_rows()[0].color;
+        assert!(
+            (red.r - 1.0).abs() < 1e-9 && red.g.abs() < 1e-9 && red.b.abs() < 1e-9,
+            "cue 2 settles on red: {red:?}"
+        );
+    }
+
+    #[test]
+    fn a_cue_started_from_idle_fades_from_the_home_colour() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Fixture 1 Color Red").unwrap();
+        engine.execute("Store Cue 1 Fade 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        let start = engine.clock();
+        let begin = engine.rig_rows()[0].color;
+        assert!(
+            (begin.r - 1.0).abs() < 1e-9
+                && (begin.g - 1.0).abs() < 1e-9
+                && (begin.b - 1.0).abs() < 1e-9,
+            "the idle look is the home white: {begin:?}"
+        );
+        engine.tick(start + Duration::from_secs(1));
+        let half = engine.rig_rows()[0].color;
+        assert!(half.r > 0.99, "red holds: {half:?}");
+        assert!(
+            (half.g - 0.5).abs() < 1e-6 && (half.b - 0.5).abs() < 1e-6,
+            "green and blue fade from the home white: {half:?}"
+        );
+        engine.tick(start + Duration::from_secs(2));
+        let red = engine.rig_rows()[0].color;
+        assert!(
+            (red.r - 1.0).abs() < 1e-9 && red.g.abs() < 1e-9 && red.b.abs() < 1e-9,
+            "the cue settles on red: {red:?}"
+        );
+    }
+
+    #[test]
+    fn a_fade_to_a_colourless_cue_ends_on_home_without_a_snap() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Fixture 1 Color Red").unwrap();
+        engine.execute("Store Cue 1").unwrap();
+        engine.execute("Store Cue 2").unwrap();
+        engine.execute("Cue 2 Block").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.execute("Store Cue 2 Replace Fade 2").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        let start = engine.clock();
+        engine.tick(start + Duration::from_secs(1));
+        let half = engine.rig_rows()[0].color;
+        assert!((half.r - 1.0).abs() < 1e-9, "red holds: {half:?}");
+        assert!(
+            (half.g - 0.5).abs() < 1e-6 && (half.b - 0.5).abs() < 1e-6,
+            "green and blue rise to white: {half:?}"
+        );
+        engine.tick(start + Duration::from_millis(1_990));
+        let almost = engine.rig_rows()[0].color;
+        assert!(
+            almost.g > 0.99 && almost.b > 0.99,
+            "almost home white before the end: {almost:?}"
+        );
+        engine.tick(start + Duration::from_secs(2));
+        let ended = engine.rig_rows()[0].color;
+        assert!(
+            (ended.r - 1.0).abs() < 1e-9
+                && (ended.g - 1.0).abs() < 1e-9
+                && (ended.b - 1.0).abs() < 1e-9,
+            "the cue settles on home white without a snap: {ended:?}"
+        );
+    }
+
+    #[test]
     fn rig_rows_follow_a_running_cue() {
         let mut engine = two_fixture_engine();
         engine.execute("Fixture 1 At Full").unwrap();

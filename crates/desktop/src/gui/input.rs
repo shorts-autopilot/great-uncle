@@ -3,15 +3,15 @@
 //! Right-clicking an editable value opens it: a Sequence Sheet cell, an
 //! Encoder Bar box, a playback fader or the grand master, or a Patch address.
 //! The layout follows the desk input interface: an `[Absolute] Edit ...`
-//! header, a value preview, the numeric and edit keypad, the Specials column
-//! with Presets and Channel Sets, the action keys, and Please / Clear / =.
-//! Presets on the right come from the pool that applies to the value.
+//! header, a value preview, the numeric keypad with Please / Clear / =, and
+//! one list beside it: the value's Channel Sets when it is a discrete
+//! attribute, otherwise the Presets of the pool that applies to the value.
+//! There are no other keys between the keypad and that list.
 //! `Please` or Enter turns the entry into one command through `Model::run`;
 //! Escape or the close button closes it without changing anything.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Key, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit,
-    TextStyle, Ui, Vec2,
+    self, Color32, Key, Margin, RichText, ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, Vec2,
 };
 use openlight_app::{CueTriggerKind, PoolRow, SheetRow};
 use openlight_desktop::encoder::EncoderParameter;
@@ -22,39 +22,26 @@ use openlight_desktop::input::{
 use super::{Desktop, DANGER, MUTED};
 
 const KEY: [f32; 2] = [48.0, 34.0];
-const WIDE: [f32; 2] = [58.0, 34.0];
-const SPECIAL: [f32; 2] = [80.0, 34.0];
-const ACTION: [f32; 2] = [78.0, 34.0];
 const KEY_GAP: f32 = 4.0;
 const SIDE_WIDTH: f32 = 176.0;
 const PREVIEW_WIDTH: f32 = 300.0;
-const DIALOG_WIDTH: f32 = 860.0;
-const DIALOG_HEIGHT: f32 = 360.0;
+const DIALOG_WIDTH: f32 = 430.0;
+const DIALOG_HEIGHT: f32 = 320.0;
 
 const KEY_BG: Color32 = Color32::from_rgb(52, 56, 64);
 const PLEASE_FILL: Color32 = Color32::from_rgb(44, 108, 66);
 const CLEAR_FILL: Color32 = Color32::from_rgb(112, 48, 48);
-const SPECIALS_HEAD: Color32 = Color32::from_rgb(10, 12, 16);
-const SPECIALS_TEXT: Color32 = Color32::from_rgb(238, 186, 72);
-const SPECIAL_ACTIVE: Color32 = Color32::from_rgb(38, 68, 74);
 const TEAL: Color32 = Color32::from_rgb(46, 158, 152);
 const PREVIEW_BG: Color32 = Color32::from_rgb(18, 28, 46);
 const PREVIEW_BORDER: Color32 = Color32::from_rgb(44, 66, 108);
 const PREVIEW_FG: Color32 = Color32::from_rgb(122, 166, 250);
 const PICKED_FILL: Color32 = Color32::from_rgb(44, 74, 88);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpecialPanel {
-    Presets,
-    ChannelSets,
-}
-
 #[derive(Debug, Clone)]
 pub(super) struct InputDialog {
     pub(super) value: ValueInput,
     error: Option<String>,
     focus: bool,
-    panel: SpecialPanel,
 }
 
 impl InputDialog {
@@ -63,7 +50,6 @@ impl InputDialog {
             value,
             error: None,
             focus: true,
-            panel: SpecialPanel::Presets,
         }
     }
 
@@ -84,10 +70,11 @@ impl InputDialog {
         }
     }
 
-    /// Draw the right-hand list: presets from the pool that applies, or the
-    /// named channel sets of a discrete attribute.
+    /// Draw the one list beside the keypad: the named channel sets of a
+    /// discrete attribute, or the presets from the pool that applies.
     fn side_ui(&self, ui: &mut Ui, pools: &[PoolRow], edits: &mut Vec<InputEdit>) {
         ui.set_width(SIDE_WIDTH);
+        let sets = !self.value.sets.is_empty();
         let panel = egui::Frame::new()
             .fill(Color32::from_rgb(17, 20, 26))
             .stroke(Stroke::new(1.0_f32, Color32::from_rgb(42, 48, 58)))
@@ -95,14 +82,16 @@ impl InputDialog {
             .show(ui, |ui| {
                 ui.set_width(SIDE_WIDTH - 12.0);
                 ui.set_min_height(174.0);
-                match self.panel {
-                    SpecialPanel::Presets => self.presets_ui(ui, pools, edits),
-                    SpecialPanel::ChannelSets => self.sets_ui(ui, edits),
+                if sets {
+                    self.sets_ui(ui, edits);
+                } else {
+                    self.presets_ui(ui, pools, edits);
                 }
             });
-        panel.response.on_hover_text(match self.panel {
-            SpecialPanel::Presets => "Presets from the pool that applies to this value",
-            SpecialPanel::ChannelSets => "Named sets of this attribute",
+        panel.response.on_hover_text(if sets {
+            "Named sets of this attribute"
+        } else {
+            "Presets from the pool that applies to this value"
         });
     }
 
@@ -405,65 +394,8 @@ impl Desktop {
                         });
                     });
 
-                    // Entry editing keys.
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(KEY_GAP, KEY_GAP);
-                        for row in [["Back", "Del"], ["Home", "End"], ["<", ">"], ["+/-", "%"]] {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(KEY_GAP, 0.0);
-                                for key in row {
-                                    let (enabled, edit, hint) = edit_key(&dialog.value, key);
-                                    if key_button(ui, key, WIDE, enabled, None, hint) {
-                                        if let Some(edit) = edit {
-                                            edits.push(edit);
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-
-                    // Specials: the right-hand panel switches between the
-                    // presets from the value's pool and the channel sets.
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(0.0, KEY_GAP);
-                        specials_header(ui);
-                        if special_button(ui, "Presets", dialog.panel == SpecialPanel::Presets) {
-                            dialog.panel = SpecialPanel::Presets;
-                        }
-                        if special_button(
-                            ui,
-                            "Channel Sets",
-                            dialog.panel == SpecialPanel::ChannelSets,
-                        ) {
-                            dialog.panel = SpecialPanel::ChannelSets;
-                        }
-                    });
-
-                    // Desk action keys.
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(KEY_GAP, KEY_GAP);
-                        for row in [
-                            ["Release", "Remove", "On"],
-                            ["Off", "ChannelFunction\nDefault", "Default"],
-                            ["Highlight", "Lowlight", "Zero"],
-                            ["Hold", "Full", "Normal"],
-                        ] {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(KEY_GAP, 0.0);
-                                for label in row {
-                                    let (enabled, edit, hint) = action_key(&dialog.value, label);
-                                    if key_button(ui, label, ACTION, enabled, None, hint) {
-                                        if let Some(edit) = edit {
-                                            edits.push(edit);
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-
-                    // Presets from the relevant pool, or the channel sets.
+                    // Presets or Channel Sets: the one list that applies to
+                    // the value, right beside the keypad.
                     ui.vertical(|ui| {
                         dialog.side_ui(ui, pools, &mut edits);
                     });
@@ -560,128 +492,13 @@ fn key_button(
         .clicked()
 }
 
-fn specials_header(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(SPECIAL[0], SPECIAL[1]), Sense::hover());
-    ui.painter().rect_filled(rect, 2.0, SPECIALS_HEAD);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        "Specials",
-        FontId::monospace(11.0),
-        SPECIALS_TEXT,
-    );
-}
-
-fn special_button(ui: &mut Ui, label: &str, active: bool) -> bool {
-    let text = RichText::new(label).color(if active {
-        Color32::from_gray(242)
-    } else {
-        Color32::from_gray(186)
-    });
-    let button = egui::Button::new(text)
-        .fill(if active { SPECIAL_ACTIVE } else { KEY_BG })
-        .stroke(if active {
-            Stroke::new(1.5_f32, TEAL)
-        } else {
-            Stroke::NONE
-        })
-        .corner_radius(2.0);
-    ui.add_sized(SPECIAL, button)
-        .on_hover_text(match label {
-            "Presets" => "Show presets from the pool that applies",
-            _ => "Show this attribute's named sets",
-        })
-        .clicked()
-}
-
 /// What the keypad keys do for the current value.
 fn key_hint(key: &str) -> &'static str {
     match key {
         "." => "Decimal point",
         "+" | "-" | "*" | "/" => "Add this character to the name",
         "Thru" => "Not used for this value",
-        "%" => "Percent sign",
         _ => "Add this digit",
-    }
-}
-
-/// The edit key's enabled state, edit and tooltip.
-fn edit_key(value: &ValueInput, key: &str) -> (bool, Option<InputEdit>, &'static str) {
-    match key {
-        "Back" => (
-            value.kind.allows_typing(),
-            Some(InputEdit::Backspace),
-            "Delete the last character",
-        ),
-        "Del" => (
-            value.can_clear_entry(),
-            Some(InputEdit::ClearEntry),
-            "Clear the entry",
-        ),
-        "Home" => (
-            value.can_home(),
-            Some(InputEdit::Home),
-            "Set to the minimum (0)",
-        ),
-        "End" => (value.can_end(), Some(InputEdit::End), "Set to 100"),
-        "<" => (
-            value.can_step(),
-            Some(InputEdit::Step(-1.0)),
-            "Step down by 1",
-        ),
-        ">" => (value.can_step(), Some(InputEdit::Step(1.0)), "Step up by 1"),
-        "+/-" => (
-            value.kind == ValueKind::Text,
-            Some(InputEdit::Key("+/-")),
-            "Insert a minus sign",
-        ),
-        "%" => (
-            value.key_applies("%"),
-            Some(InputEdit::Key("%")),
-            "Insert a percent sign",
-        ),
-        _ => (false, None, "Not available for this value"),
-    }
-}
-
-/// The desk action key's enabled state, edit and tooltip.
-fn action_key(value: &ValueInput, label: &str) -> (bool, Option<InputEdit>, &'static str) {
-    match label {
-        "Remove" => (
-            value.can_clear_entry(),
-            Some(InputEdit::ClearEntry),
-            "Clear the entry",
-        ),
-        "On" => (
-            value.can_full(),
-            Some(InputEdit::On),
-            if value.kind.is_on_off() {
-                "Set On"
-            } else {
-                "Set to 100%"
-            },
-        ),
-        "Full" => (
-            value.can_full(),
-            Some(InputEdit::Full),
-            if value.kind.is_on_off() {
-                "Set On"
-            } else {
-                "Set to 100%"
-            },
-        ),
-        "Off" => (
-            value.can_full(),
-            Some(InputEdit::Off),
-            if value.kind.is_on_off() {
-                "Set Off"
-            } else {
-                "Set to 0%"
-            },
-        ),
-        "Zero" => (value.can_zero(), Some(InputEdit::Zero), "Set to 0"),
-        "Normal" => (true, Some(InputEdit::Restore), "Restore the stored value"),
-        _ => (false, None, "Not used for this value"),
     }
 }
 
@@ -949,7 +766,7 @@ mod tests {
         let row = desktop.snapshot.listings.playback[0].clone();
         desktop.open_cue_input(&row, CueField::Mib);
         assert!(desktop.input.as_ref().unwrap().value.kind.is_on_off());
-        desktop.input.as_mut().unwrap().value.apply(InputEdit::On);
+        desktop.input.as_mut().unwrap().value.set_onoff(true);
 
         let ctx = Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
@@ -981,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_paints_the_reference_keys_and_side_panel() {
+    fn the_dialog_paints_only_the_keypad_and_the_one_list() {
         let app = app_with_cue();
         let mut desktop = Desktop::for_test(app);
         desktop.snapshot = desktop.app.snapshot();
@@ -1009,19 +826,40 @@ mod tests {
         }
         for label in [
             "Please",
-            "Specials",
-            "Presets",
-            "Channel Sets",
-            "Back",
-            "Home",
-            "Full",
-            "Normal",
+            "Clear",
+            "=",
             "7",
+            "Presets",
             "No presets apply to this value.",
         ] {
             assert!(
                 texts.iter().any(|text| text == label),
                 "missing `{label}` in {texts:?}"
+            );
+        }
+        // Only the keypad and the one list remain: the edit keys, the
+        // Specials toggles and the desk action keys are gone everywhere.
+        for label in [
+            "Specials",
+            "Channel Sets",
+            "Back",
+            "Del",
+            "Home",
+            "End",
+            "+/-",
+            "Release",
+            "Remove",
+            "Default",
+            "Highlight",
+            "Lowlight",
+            "Zero",
+            "Hold",
+            "Full",
+            "Normal",
+        ] {
+            assert!(
+                !texts.iter().any(|text| text == label),
+                "`{label}` must not be painted in {texts:?}"
             );
         }
         assert!(
@@ -1033,6 +871,73 @@ mod tests {
         assert!(
             desktop.input.is_some(),
             "drawing alone keeps the dialog open"
+        );
+    }
+
+    #[test]
+    fn a_discrete_value_lists_its_channel_sets_instead_of_presets() {
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/fixtures");
+        let app = App::load(AppOptions {
+            library: Some(library),
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "Generic Moving Spot" Mode "10ch""#)
+            .unwrap();
+        app.execute("Fixture 1 At Full").unwrap();
+        let mut desktop = Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let slots = encoder_slots(
+            &desktop.snapshot.listings.sheet_table,
+            &desktop.snapshot.desk.selection,
+            EncoderTab::Color,
+        );
+        let wheel = slots[0]
+            .as_ref()
+            .expect("the colour wheel is the first Color box");
+        assert_eq!(wheel.key, "ColorWheel");
+        assert!(!wheel.sets.is_empty(), "the wheel names its sets");
+        desktop.open_attribute_input(wheel, EncoderTab::Color.pool());
+
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| desktop.input_dialog(ctx),
+            )
+        };
+        let _ = run(Vec::new(), &mut desktop);
+        let output = run(Vec::new(), &mut desktop);
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        assert!(
+            texts.iter().any(|text| text == "Channel Sets"),
+            "a discrete value heads its list with Channel Sets: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.starts_with("Open  ")),
+            "the first wheel set is listed: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.starts_with("Blue  ")),
+            "the named wheel sets are listed: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text == "Presets"),
+            "no Presets toggle beside the sets: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == "7") && texts.iter().any(|text| text == "Please"),
+            "the keypad stays: {texts:?}"
         );
     }
 

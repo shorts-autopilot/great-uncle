@@ -253,15 +253,15 @@ button closes it unchanged.
 
 The layout follows the desk input interface: an `[Absolute] Edit '<field>'
 [<range>]` title, a value preview (editable unless the value is On/Off or a
-`Go` trigger), the numeric keypad with Please / Clear / =, the edit keys (Back,
-Del, Home, End, step keys, sign, percent), the Specials column with Presets
-and Channel Sets, the desk action keys (On, Off, Remove, Zero, Full, Normal;
-the rest greyed where they do not apply), and a right-hand panel. For an
-encoder attribute the panel lists presets from the tab's feature pool and the
-attribute's named channel sets; choosing a preset runs `At Preset <pool> <n>`
-on the selection, while a percentage entry runs `At <attribute> <percent>`.
-Cue fields, faders and addresses have no preset pool, so the panel shows the
-explicit empty state. A fader or grand master entry runs `Executor n At <pc>`
+`Go` trigger), the numeric keypad with Please / Clear / =, and one list beside
+it: the value's Channel Sets when it is a discrete attribute, otherwise the
+Presets of the pool that applies. The middle blocks (edit keys, Specials
+toggles and desk action keys) were removed globally, so the keypad is followed
+by that one list and nothing else. For an encoder attribute the list holds
+presets from the tab's feature pool (choosing one runs `At Preset <pool> <n>`
+on the selection) or the attribute's named channel sets, while a percentage
+entry runs `At <attribute> <percent>`. Cue fields, faders and addresses have
+no preset pool, so the list shows the explicit empty state. A fader or grand master entry runs `Executor n At <pc>`
 or `Master Grand At <pc>`; a patch address re-patches the fixture with `Patch
 Fixture n At <universe.address> ...`.
 
@@ -400,8 +400,9 @@ the input when the rebuild reaches it; there is no second execution path.
 11. Added the shared desk input dialog on every right-click editable value: Sequence
     Sheet cells, active Encoder Bar boxes (with presets from the tab's pool and
     the attribute's channel sets), Playbacks faders and the grand master, and
-    Patch addresses, with the keypad, Specials column, action keys and the
-    Please / Clear / = row.
+    Patch addresses, with the keypad, the Please / Clear / = row and one list
+    beside it (Channel Sets for a discrete attribute, otherwise Presets); the
+    edit keys, Specials toggles and desk action keys were removed globally.
 
 ## Tests
 
@@ -438,11 +439,12 @@ the input when the rebuild reaches it; there is no second execution path.
   clears the whole programmer, and `Go` at the last cue wraps to the first
   cue.
 - **Shared input dialog** — headless tests cover percent and seconds parsing,
-  keypad keys, action keys, On/Off and trigger edits, preset filtering by
-  pool, channel sets, and the commands for cue, attribute, fader and patch
-  targets; headless egui tests right-click a Sequence Sheet cell, an Encoder
-  box, the grand master and a Patch address, click a keypad key, and press
-  Enter on an On/Off dialog.
+  keypad keys, On/Off and trigger edits, preset filtering by pool, channel
+  sets, and the commands for cue, attribute, fader and patch targets; headless
+  egui tests right-click a Sequence Sheet cell, an Encoder box, the grand
+  master and a Patch address, click a keypad key, press Enter on an On/Off
+  dialog, and check that the dialog paints only the keypad and its one list
+  (Presets, or Channel Sets for a discrete value).
 - **Not tested here** — the window has no display in this environment. The
   workspace model, catalogue and command mapping are headless-tested; the
   canvas, first-frame layout, drag feel and resize feel still need a real

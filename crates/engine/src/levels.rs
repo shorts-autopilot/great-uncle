@@ -123,7 +123,8 @@ impl Levels {
     }
 
     /// Interpolate between two states. An attribute missing on one side counts
-    /// as 0, which is what a fade from a cue without that attribute needs.
+    /// as 0. Playback fills a missing side with the fixture's home value
+    /// before blending, so a fade matches the look on stage at both ends.
     pub fn blend(from: &Levels, to: &Levels, fraction: f64) -> Levels {
         let fraction = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)

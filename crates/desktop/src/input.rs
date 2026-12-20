@@ -239,12 +239,6 @@ impl ValueKind {
     pub fn is_percent(self) -> bool {
         self == ValueKind::Percent
     }
-
-    /// Seconds, or the time of a `Follow`/`Time` trigger.
-    pub fn is_seconds(self) -> bool {
-        self == ValueKind::Seconds
-            || matches!(self, ValueKind::Trigger(kind) if kind != CueTriggerKind::Go)
-    }
 }
 
 /// Whether one on-screen key applies to a kind of value. The dialog uses it
@@ -272,18 +266,8 @@ pub fn key_applies(kind: ValueKind, key: &str) -> bool {
 pub enum InputEdit {
     /// Append one keypad label such as `7`, `.` or `+`.
     Key(&'static str),
-    Backspace,
+    /// Clear the entry.
     ClearEntry,
-    /// Step a number by whole units.
-    Step(f64),
-    Home,
-    End,
-    On,
-    Off,
-    Full,
-    Zero,
-    /// Put the stored value back.
-    Restore,
     Trigger(CueTriggerKind),
     OnOff(bool),
     Preset(u16),
@@ -301,19 +285,16 @@ pub struct ValueInput {
     pub kind: ValueKind,
     /// The current entry. For a preset choice this shows `Preset <pool> <n>`.
     pub text: String,
-    /// The stored value, put back by `Normal`.
-    pub original: String,
     /// On/off value for an `OnOff` field.
     pub on: bool,
-    pub original_on: bool,
     /// Current trigger kind for a `Trigger` field.
     pub trigger: CueTriggerKind,
-    pub original_trigger: CueTriggerKind,
     /// The preset pool whose presets apply to this value, e.g. `Color`.
     pub pool: Option<String>,
-    /// Named sets of a discrete attribute, for the Channel Sets panel.
+    /// Named sets of a discrete attribute; when present the dialog lists them
+    /// instead of presets.
     pub sets: Vec<SheetSet>,
-    /// The preset chosen from the right-hand list, applied by Please.
+    /// The preset chosen from the dialog's list, applied by Please.
     pub selected_preset: Option<u16>,
 }
 
@@ -354,12 +335,9 @@ impl ValueInput {
                 field,
             },
             kind,
-            original: text.clone(),
             text,
             on: row.mib,
-            original_on: row.mib,
             trigger: row.trigger_kind,
-            original_trigger: row.trigger_kind,
             pool: None,
             sets: Vec::new(),
             selected_preset: None,
@@ -383,12 +361,9 @@ impl ValueInput {
                 pool: pool.to_string(),
             },
             kind: ValueKind::Percent,
-            original: text.clone(),
             text,
             on: false,
-            original_on: false,
             trigger: CueTriggerKind::Go,
-            original_trigger: CueTriggerKind::Go,
             pool: Some(pool.to_string()),
             sets,
             selected_preset: None,
@@ -407,12 +382,9 @@ impl ValueInput {
             title: field_title(&label, Some("0 .. 100")),
             target: InputTarget::Playback { executor },
             kind: ValueKind::Percent,
-            original: text.clone(),
             text,
             on: false,
-            original_on: false,
             trigger: CueTriggerKind::Go,
-            original_trigger: CueTriggerKind::Go,
             pool: None,
             sets: Vec::new(),
             selected_preset: None,
@@ -437,12 +409,9 @@ impl ValueInput {
                 name: name.to_string(),
             },
             kind: ValueKind::Address,
-            original: text.clone(),
             text,
             on: false,
-            original_on: false,
             trigger: CueTriggerKind::Go,
-            original_trigger: CueTriggerKind::Go,
             pool: None,
             sets: Vec::new(),
             selected_preset: None,
@@ -478,111 +447,9 @@ impl ValueInput {
         self.selected_preset = None;
     }
 
-    /// Remove the last character of the entry.
-    pub fn backspace(&mut self) {
-        if self.selected_preset.take().is_some() {
-            self.text.clear();
-            return;
-        }
-        self.text.pop();
-    }
-
     /// A typed edit in the preview field cancels a chosen preset.
     pub fn text_changed(&mut self) {
         self.selected_preset = None;
-    }
-
-    pub fn can_step(&self) -> bool {
-        self.kind.is_percent() || self.kind.is_seconds()
-    }
-
-    pub fn can_home(&self) -> bool {
-        self.can_step()
-    }
-
-    pub fn can_end(&self) -> bool {
-        self.kind.is_percent()
-    }
-
-    pub fn can_full(&self) -> bool {
-        self.kind.is_percent() || self.kind.is_on_off()
-    }
-
-    pub fn can_zero(&self) -> bool {
-        self.can_step() || self.kind.is_on_off()
-    }
-
-    /// Step a percentage or seconds value by whole units, clamped to range.
-    pub fn step(&mut self, delta: f64) -> bool {
-        if self.kind.is_percent() {
-            let base = parse_percent(&self.text)
-                .or_else(|_| parse_percent(&self.original))
-                .unwrap_or(0.0);
-            let next = (base + delta).clamp(0.0, 100.0);
-            self.selected_preset = None;
-            self.text = format_percent_value(next);
-            true
-        } else if self.kind.is_seconds() {
-            let base = parse_seconds(&self.text)
-                .or_else(|_| parse_seconds(&self.original))
-                .unwrap_or(0.0);
-            let next = (base + delta).clamp(0.0, MAX_SECONDS);
-            self.selected_preset = None;
-            self.text = format_seconds_value(next);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// `Home`: the bottom of the range.
-    pub fn home(&mut self) -> bool {
-        if !self.can_home() {
-            return false;
-        }
-        self.selected_preset = None;
-        self.text = "0".to_string();
-        true
-    }
-
-    /// `End`: the top of a percentage range.
-    pub fn end(&mut self) -> bool {
-        if !self.can_end() {
-            return false;
-        }
-        self.selected_preset = None;
-        self.text = "100".to_string();
-        true
-    }
-
-    /// Set full: 100% or On.
-    pub fn full(&mut self) -> bool {
-        if !self.can_full() {
-            return false;
-        }
-        match self.kind {
-            ValueKind::OnOff => self.set_onoff(true),
-            _ => {
-                self.selected_preset = None;
-                self.text = "100".to_string();
-            }
-        }
-        true
-    }
-
-    /// Set zero: 0, 0 seconds or Off.
-    pub fn zero(&mut self) -> bool {
-        if !self.can_zero() {
-            return false;
-        }
-        match self.kind {
-            ValueKind::OnOff => self.set_onoff(false),
-            _ => {
-                self.selected_preset = None;
-                self.text = "0".to_string();
-            }
-        }
-        true
     }
 
     pub fn set_onoff(&mut self, on: bool) {
@@ -596,18 +463,7 @@ impl ValueInput {
         self.kind = ValueKind::Trigger(kind);
     }
 
-    /// Put the stored value and trigger kind back (`Normal`).
-    pub fn restore(&mut self) {
-        self.text = self.original.clone();
-        self.on = self.original_on;
-        if self.kind.is_trigger() {
-            self.trigger = self.original_trigger;
-            self.kind = ValueKind::Trigger(self.original_trigger);
-        }
-        self.selected_preset = None;
-    }
-
-    /// Choose a preset from the right-hand list. Please then applies it.
+    /// Choose a preset from the dialog's list. Please then applies it.
     pub fn select_preset(&mut self, number: u16) {
         if let InputTarget::Attribute { pool, .. } = &self.target {
             self.selected_preset = Some(number);
@@ -629,24 +485,7 @@ impl ValueInput {
             InputEdit::Key(key) => {
                 self.press_key(key);
             }
-            InputEdit::Backspace => self.backspace(),
             InputEdit::ClearEntry => self.clear_entry(),
-            InputEdit::Step(delta) => {
-                self.step(delta);
-            }
-            InputEdit::Home => {
-                self.home();
-            }
-            InputEdit::End => {
-                self.end();
-            }
-            InputEdit::On | InputEdit::Full => {
-                self.full();
-            }
-            InputEdit::Off | InputEdit::Zero => {
-                self.zero();
-            }
-            InputEdit::Restore => self.restore(),
             InputEdit::Trigger(kind) => self.set_trigger(kind),
             InputEdit::OnOff(on) => self.set_onoff(on),
             InputEdit::Preset(number) => self.select_preset(number),
@@ -1011,30 +850,15 @@ mod tests {
         assert!(!percent.press_key("."), "a second dot is refused");
         assert!(!percent.press_key("+"), "symbols do not apply to numbers");
         assert!(!percent.press_key("Thru"));
-        percent.backspace();
-        assert_eq!(percent.text, "25.");
-        percent.backspace();
-        assert_eq!(percent.text, "25");
-
-        percent.apply(InputEdit::Step(-30.0));
-        assert_eq!(percent.text, "0", "steps clamp at zero");
-        percent.apply(InputEdit::Step(5.0));
-        assert_eq!(percent.text, "5");
-        percent.apply(InputEdit::Home);
-        assert_eq!(percent.text, "0");
-        percent.apply(InputEdit::End);
-        assert_eq!(percent.text, "100");
+        percent.apply(InputEdit::ClearEntry);
+        assert_eq!(percent.text, "");
 
         let mut seconds = ValueInput::for_playback(1, 0.0);
         seconds.kind = ValueKind::Seconds;
         seconds.text = "1.5".into();
-        seconds.apply(InputEdit::Step(1.0));
-        assert_eq!(seconds.text, "2.5");
+        assert!(seconds.press_key("2"));
+        assert_eq!(seconds.text, "1.52");
         assert!(!seconds.press_key("%"));
-        assert!(
-            !seconds.key_applies("End"),
-            "only percentages have a top key"
-        );
 
         let mut name = ValueInput::for_cue_field(&row(), CueField::Name);
         name.clear_entry();
@@ -1056,41 +880,17 @@ mod tests {
     }
 
     #[test]
-    fn action_keys_set_full_zero_on_off_and_restore() {
-        let mut percent = ValueInput::for_playback(1, 50.0);
-        percent.apply(InputEdit::On);
-        assert_eq!(percent.text, "100");
-        percent.apply(InputEdit::Off);
-        assert_eq!(percent.text, "0");
-        percent.apply(InputEdit::Zero);
-        assert_eq!(percent.text, "0");
-        percent.apply(InputEdit::Full);
-        assert_eq!(percent.text, "100");
-        percent.apply(InputEdit::Restore);
-        assert_eq!(percent.text, "50");
-        assert_eq!(percent.command().unwrap(), "Executor 1 At 50");
-
+    fn trigger_and_on_off_edits_change_the_choice() {
         let mut mib = ValueInput::for_cue_field(&row(), CueField::Mib);
-        assert!(mib.can_full());
-        mib.apply(InputEdit::Off);
+        assert!(mib.on);
+        mib.apply(InputEdit::OnOff(false));
         assert!(!mib.on);
         assert_eq!(mib.text, "Off");
         assert_eq!(mib.command().unwrap(), "Cue 1.5 Mib Off Sequence 2");
-        mib.apply(InputEdit::On);
+        mib.set_onoff(true);
         assert!(mib.on);
         assert_eq!(mib.text, "On");
-        mib.apply(InputEdit::OnOff(false));
-        assert_eq!(mib.text, "Off");
-        mib.apply(InputEdit::Restore);
-        assert!(mib.on, "restore puts the stored move-in-black back");
-        assert_eq!(mib.text, "On");
-
-        let mut seconds = ValueInput::for_cue_field(&row(), CueField::Fade);
-        seconds.apply(InputEdit::Zero);
-        assert_eq!(seconds.text, "0");
-        assert!(!seconds.can_full());
-        assert!(!seconds.full());
-        assert_eq!(seconds.text, "0");
+        assert_eq!(mib.command().unwrap(), "Cue 1.5 Mib On Sequence 2");
 
         let mut trigger = ValueInput::for_cue_field(&row(), CueField::Trigger);
         assert_eq!(trigger.trigger, CueTriggerKind::Follow);
@@ -1100,8 +900,7 @@ mod tests {
             trigger.command().unwrap(),
             "Cue 1.5 Trigger Time 1.5 Sequence 2"
         );
-        trigger.apply(InputEdit::Restore);
-        assert_eq!(trigger.trigger, CueTriggerKind::Follow);
-        assert_eq!(trigger.text, "1.5");
+        trigger.set_trigger(CueTriggerKind::Go);
+        assert_eq!(trigger.command().unwrap(), "Cue 1.5 Trigger Go Sequence 2");
     }
 }

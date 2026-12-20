@@ -10,10 +10,11 @@ All notable changes to OpenLight are recorded here. The format follows
 
 - **Desk input dialog on every right-click editable value, two-step Clear and Go wrap.**
   The shared input dialog now follows the desk input interface: an
-  `[Absolute] Edit '…' […]` header, value preview, numeric and edit keypad,
-  Specials column (Presets and Channel Sets), desk action keys (On, Off, Zero,
-  Full, Normal and the rest greyed where they do not apply) and the green
-  Please / red Clear / = row. Right-clicking an editable value field opens it:
+  `[Absolute] Edit '…' […]` header, value preview, numeric keypad with the
+  green Please / red Clear / = row, and one list beside it — the attribute's
+  Channel Sets for a discrete value, otherwise the Presets of the tab's
+  feature pool; the edit keys, Specials toggles and desk action keys between
+  them are gone everywhere. Right-clicking an editable value field opens it:
   a Sequence Sheet cell, an active Encoder Bar box (with the presets of the
   tab's feature pool on the right and the attribute's channel sets; a chosen
   preset runs `At Preset <pool> <n>`), a Playbacks executor fader or the grand
@@ -275,6 +276,15 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Fixed
 
+- **Colour and every other value now fade from the look the rig really
+  shows.** A fade starts and ends on the fixture's home value for any
+  attribute the cues do not store, so a cue without colour (home white on
+  additive profiles) crossfades smoothly through the colour blend instead of
+  jumping at the start or snapping when the run settles; the same holds for
+  position, focus and intensity when a list starts from idle. New engine and
+  playback tests cover a colour fade from an uncoloured cue and a fade to a
+  cue without colour; the single-blend comparison test now starts from the
+  filled home endpoint.
 - **3D Viewer beam sides now stay straight from fixture to floor.** Shafts and
   floor pools share one fixed geometric cone and one fixed angular edge
   profile. Focus sets that softness once from the defocus at the beam's surface

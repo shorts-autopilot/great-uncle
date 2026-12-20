@@ -99,9 +99,12 @@ Fixture 1 Home / Home / Group 1 Home  recall home into the programmer
 
 `Sheet` prints the source next to each value: `P` programmer, `Pb` playback, `H`
 home, `-` nothing. Cues still capture the programmer only, so a cue that does
-not mention colour does not freeze it. Loading a pre-v8 show reports every
-fixture whose profile default is not zero before the operator sees it move.
-Show v8.
+not mention colour does not freeze it. A fade starts and ends at the home
+value for every attribute the two cues do not store, so the blend matches the
+look on stage at both boundaries (a colourless cue's home white fades through
+the colour instead of jumping to zero and snapping back). Loading a pre-v8 show
+reports every fixture whose profile default is not zero before the operator
+sees it move. Show v8.
 
 ## Cue-editing safety (10)
 
