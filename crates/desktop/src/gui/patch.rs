@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use eframe::egui::{
     Align, Align2, Button, Color32, FontId, Key, Label, Layout, Margin, Rect, Response, RichText,
-    ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, UiBuilder, Vec2,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
 };
 use openlight_app::library::{import_command, install};
 use openlight_app::{FixtureTypeRow, SheetRow};
@@ -40,13 +40,6 @@ enum Tab {
     Show,
     #[default]
     Library,
-}
-
-#[derive(Debug, Clone)]
-struct Editing {
-    fixture: u16,
-    address: String,
-    focus: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -107,7 +100,6 @@ pub(super) struct PatchUi {
     note: String,
     select_last: bool,
     form: Option<InsertForm>,
-    editing: Option<Editing>,
 }
 
 enum PatchAction {
@@ -124,7 +116,6 @@ impl PatchUi {
         self.open = true;
         self.step = Step::Library;
         self.form = None;
-        self.editing = None;
         self.note.clear();
     }
 
@@ -139,14 +130,9 @@ impl PatchUi {
         false
     }
 
-    pub(super) fn cancel_edit(&mut self) -> bool {
-        self.editing.take().is_some()
-    }
-
     fn close(&mut self) {
         self.open = false;
         self.form = None;
-        self.editing = None;
     }
 
     fn open_form(&mut self, types: &[FixtureTypeRow], rows: &[SheetRow]) {
@@ -672,7 +658,7 @@ impl Desktop {
         let rows = self.snapshot.listings.sheet.clone();
         let mut commands = Vec::new();
         let mut open_library = false;
-        let mut commit = None;
+        let mut address_input: Option<SheetRow> = None;
         // Reserve the footer before the table claims the rest of the window, or
         // the scroll area fills the body and the button is drawn out of sight.
         // A small tile keeps a scrollable slice of the table above the footer.
@@ -715,44 +701,14 @@ impl Desktop {
                             ui.label(RichText::new(&row.type_key).monospace().color(TYPE_BLUE));
                             ui.label(RichText::new(&row.mode).monospace().color(TYPE_BLUE));
 
-                            let editing = self
-                                .patch
-                                .editing
-                                .as_ref()
-                                .is_some_and(|edit| edit.fixture == row.number);
-                            if editing {
-                                let edit = self.patch.editing.as_mut().unwrap();
-                                let response = ui.add(
-                                    TextEdit::singleline(&mut edit.address)
-                                        .desired_width(64.0)
-                                        .font(TextStyle::Monospace),
-                                );
-                                if std::mem::take(&mut edit.focus) {
-                                    response.request_focus();
-                                }
-                                if response.lost_focus() {
-                                    commit = Some((
-                                        row.number,
-                                        edit.address.clone(),
-                                        row.type_key.clone(),
-                                        row.mode.clone(),
-                                        row.name.clone(),
-                                    ));
-                                }
-                            } else {
-                                let response = ui.add(
-                                    Label::new(RichText::new(row.patch()).monospace())
-                                        .sense(Sense::click()),
-                                );
-                                if response.secondary_clicked() {
-                                    self.patch.editing = Some(Editing {
-                                        fixture: row.number,
-                                        address: row.patch(),
-                                        focus: true,
-                                    });
-                                }
-                                response.on_hover_text("Right-click to edit the address");
+                            let response = ui.add(
+                                Label::new(RichText::new(row.patch()).monospace())
+                                    .sense(Sense::click()),
+                            );
+                            if response.secondary_clicked() {
+                                address_input = Some(row.clone());
                             }
+                            response.on_hover_text("Right-click to edit the address");
 
                             for (index, (axis, encoder, _, hover)) in INVERTS.iter().enumerate() {
                                 let mut value = invert_value(row, *axis, *encoder);
@@ -778,18 +734,8 @@ impl Desktop {
                     });
             });
 
-        if let Some((fixture, text, type_key, mode, name)) = commit {
-            match parse_address(&text) {
-                Some((universe, address)) => {
-                    commands.push(patch_command(
-                        fixture, universe, address, &type_key, &mode, &name,
-                    ));
-                    self.patch.editing = None;
-                }
-                None => {
-                    self.patch.note = "Address must look like 1.001.".into();
-                }
-            }
+        if let Some(row) = address_input {
+            self.open_patch_address_input(&row);
         }
         ui.separator();
         ui.horizontal(|ui| {

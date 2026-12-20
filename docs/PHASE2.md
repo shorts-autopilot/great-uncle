@@ -135,7 +135,7 @@ sequence when no executor is assigned.
   look instead of desaturating it.
 - **Reassigning an executor** stops whatever it was running; the fader keeps
   its position.
-- **`Go` at the last cue** reports the cue and changes nothing.
+- **`Go` at the last cue** starts the first cue again; the sequence wraps.
 
 The engine clock is explicit: `Engine::tick(now)` advances playback, and the
 output thread calls it at the engine tick rate (60 Hz by default). A test drives

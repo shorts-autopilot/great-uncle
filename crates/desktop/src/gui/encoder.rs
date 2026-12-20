@@ -226,6 +226,7 @@ impl Desktop {
         }
         let layout = encoder_layout(rect);
         let mut pending_command: Option<String> = None;
+        let mut open_input: Option<(EncoderParameter, &'static str)> = None;
 
         {
             let state = self.encoders.entry(id).or_default();
@@ -300,6 +301,9 @@ impl Desktop {
                 if response.hovered() {
                     hovered_slot = Some(index);
                 }
+                if response.secondary_clicked() {
+                    open_input = Some((param.clone(), tab.pool()));
+                }
 
                 if response.drag_started() && primary_down {
                     if let Some(origin) = pointer {
@@ -353,7 +357,7 @@ impl Desktop {
                     ui.ctx().set_cursor_icon(CursorIcon::Grab);
                 }
                 let _ = response.on_hover_text(format!(
-                    "{} - scroll or drag to adjust the selection",
+                    "{} - scroll or drag to adjust; right-click to type a value",
                     param.label
                 ));
             }
@@ -411,6 +415,9 @@ impl Desktop {
 
         if let Some(command) = pending_command {
             let _ = self.model.run(&self.app, &command);
+        }
+        if let Some((param, pool)) = open_input {
+            self.open_attribute_input(&param, pool);
         }
     }
 }
@@ -890,6 +897,106 @@ mod tests {
             desktop.encoders.get(&id).unwrap().drag.is_none(),
             "releasing the button ends the drag"
         );
+    }
+
+    #[test]
+    fn right_click_on_an_encoder_box_opens_the_shared_input_with_the_pool_presets() {
+        use openlight_desktop::input::{applicable_presets, InputEdit, InputTarget};
+
+        let app = app_with_library();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "Generic Moving Wash" Mode "12ch""#)
+            .unwrap();
+        app.execute("Fixture 1").unwrap();
+        app.execute("Fixture 1 At Pan 50").unwrap();
+        app.execute(r#"Store Preset Position 1 "Center""#).unwrap();
+        app.execute("Fixture 1 At Pan 60").unwrap();
+        let mut desktop = super::super::Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let ctx = Context::default();
+        let id = WindowId(1);
+        let pane = Rect::from_min_size(pos2(100.0, 100.0), vec2(640.0, 200.0));
+        let layout = encoder_layout(pane);
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    ui.scope_builder(UiBuilder::new().max_rect(pane), |ui| {
+                        desktop.encoder_bar_pane(id, ui);
+                    });
+                });
+            });
+        };
+        let primary = |pos: Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let secondary = |pos: Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+
+        // Switch to the Position tab, then right-click the Pan box.
+        let position = layout.tabs[1].center();
+        run(vec![Event::PointerMoved(position)], &mut desktop);
+        run(vec![primary(position, true)], &mut desktop);
+        run(vec![primary(position, false)], &mut desktop);
+        let pan = layout.boxes[0].center();
+        run(vec![Event::PointerMoved(pan)], &mut desktop);
+        run(vec![secondary(pan, true)], &mut desktop);
+        run(vec![secondary(pan, false)], &mut desktop);
+
+        let dialog = desktop
+            .input
+            .as_ref()
+            .expect("right-clicking an encoder box opens the dialog");
+        assert_eq!(
+            dialog.target(),
+            InputTarget::Attribute {
+                key: "Pan".into(),
+                pool: "Position".into()
+            }
+        );
+        assert_eq!(dialog.text(), "60");
+        assert_eq!(dialog.value.title, "[Absolute] Edit 'Pan' [0 .. 100]");
+        assert_eq!(dialog.value.pool.as_deref(), Some("Position"));
+        let presets: Vec<u16> = applicable_presets(
+            &desktop.snapshot.listings.pools,
+            dialog.value.pool.as_deref(),
+        )
+        .iter()
+        .map(|row| row.number)
+        .collect();
+        assert_eq!(presets, vec![1]);
+
+        desktop
+            .input
+            .as_mut()
+            .unwrap()
+            .value
+            .apply(InputEdit::Preset(1));
+        let command = desktop.input.as_ref().unwrap().value.command().unwrap();
+        assert_eq!(command, "At Preset Position 1");
+        desktop.model.run(&desktop.app, &command).unwrap();
+        let snapshot = desktop.app.snapshot();
+        let pan = snapshot.listings.sheet[0]
+            .cells
+            .iter()
+            .find(|cell| cell.key == "Pan")
+            .expect("the wash has a pan cell");
+        assert!(
+            (pan.value.base_level - 0.5).abs() < 1e-9,
+            "the Position preset puts Pan back to 50%: {}",
+            pan.value.base_text
+        );
+        assert_eq!(pan.value.base_text, "0°", "50% of the pan range is 0°");
     }
 
     #[test]

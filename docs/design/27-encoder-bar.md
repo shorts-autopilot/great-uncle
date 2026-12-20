@@ -128,7 +128,9 @@ ordinary workspace window with the normal move, resize and close behaviour.
   clicks and releases the Position tab, scrolls over the Pan box, then drags it
   right, checking that the real pane switches tab, sends `At Pan 51` and
   `At Pan 52`, reads `5.4°` and `10.8°` from fresh snapshots and clears its drag
-  state on release.
+  state on release; a right-click on the Pan box opens the shared input dialog
+  with the Pan attribute, the Position pool's presets and the Pan channel sets,
+  and a chosen preset runs `At Preset Position 1` through the model.
 - **Workspace** — 19-kind catalogue order, Encoder Bar 8 × 3 default and 4 × 2
   minimum, title and Common/Tools membership; spawning into a 4 × 2 corner
   shrinks the bar to its minimum.
@@ -144,8 +146,9 @@ ordinary workspace window with the normal move, resize and close behaviour.
   layouts.
 - The Patch window's encoder-invert flags remain stored show data and are not
   applied to the virtual wheel yet.
-- No edit of the Fixture Sheet, no presets or presets created by the bar, no
-  undo history changes, no new command and no show or desk format change.
+- No edit of the Fixture Sheet and no presets created by the bar; the shared
+  input dialog can apply stored presets from the tab's pool. No new command,
+  undo history change, show format or desk format change.
 
 ## Risks
 

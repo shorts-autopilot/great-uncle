@@ -8,6 +8,23 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- **Desk input dialog on every right-click editable value, two-step Clear and Go wrap.**
+  The shared input dialog now follows the desk input interface: an
+  `[Absolute] Edit '…' […]` header, value preview, numeric and edit keypad,
+  Specials column (Presets and Channel Sets), desk action keys (On, Off, Zero,
+  Full, Normal and the rest greyed where they do not apply) and the green
+  Please / red Clear / = row. Right-clicking an editable value field opens it:
+  a Sequence Sheet cell, an active Encoder Bar box (with the presets of the
+  tab's feature pool on the right and the attribute's channel sets; a chosen
+  preset runs `At Preset <pool> <n>`), a Playbacks executor fader or the grand
+  master (`Executor n At <pc>` / `Master Grand At <pc>`), or a Patch address
+  (re-patches the fixture). A rejected entry keeps the dialog open with its
+  error; Escape or the close button closes it unchanged. Bare `Clear` now
+  drops the selection and keeps the programmer values; a second `Clear` with
+  no selection (or `Clear Values` with no selection) clears the whole
+  programmer, so playback drives the rig again. `Go` on the last cue of a
+  sequence wraps back to its first cue instead of stopping. Show and desk
+  formats are unchanged.
 - **Sequence Sheet redo, active (main) sequence and shared input dialog.** A
   show with any sequence now always has an active (main) sequence. The desk
   stores `main_sequence` (optional in the desk file, which stays v1; a missing
@@ -28,10 +45,11 @@ All notable changes to OpenLight are recorded here. The format follows
   On/Off controls, and a preset column on the right filtered to the pool that
   applies to the value. Please or Enter runs one `Cue <n> Name|Fade|Delay|Mib|
   Trigger … Sequence <n>` command (cue edits are undoable show edits); Escape
-  or Cancel closes it without a change. Cue settings are not preset values, so
-  their preset column shows "No presets apply to this value." and the same
-  dialog is ready for attribute values. Show format is unchanged. A bare `Go`
-  now targets the active sequence instead of an assigned executor.
+  or the close button closes it without a change. Cue settings are not preset
+  values, so their preset column shows "No presets apply to this value."; the
+  same dialog now also serves attribute, fader and patch values. Show format
+  is unchanged. A bare `Go` now targets the active sequence instead of an
+  assigned executor.
 - **3D Viewer light-rendering rebuild.** The viewer now renders one clipped,
   depth-correct, additive linear-light image per open tile in pure Rust
   `view3d/light.rs` (no new dependency, GL call or `unsafe`), then tone-maps and

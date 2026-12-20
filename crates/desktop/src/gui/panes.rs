@@ -803,6 +803,18 @@ impl Desktop {
     fn playbacks(&mut self, ui: &mut Ui) {
         let mut pending = None;
         let mut flash_action = None;
+        let mut open_fader: Option<u16> = None;
+        // A slider handles the primary button for dragging, so a right-click
+        // is read from the pointer over the slider's own rectangle.
+        let right_clicked = |ui: &Ui, rect: Rect| {
+            ui.input(|input| {
+                input.pointer.button_pressed(egui::PointerButton::Secondary)
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|pointer| rect.contains(pointer))
+            })
+        };
         let has_executor: [bool; 9] = std::array::from_fn(|index| {
             self.snapshot
                 .desk
@@ -862,6 +874,12 @@ impl Desktop {
                                             ));
                                         }
                                     }
+                                    if enabled && right_clicked(ui, response.rect) {
+                                        open_fader = Some(number as u16);
+                                    }
+                                    let _ = response.on_hover_text(
+                                        "Drag or use the arrow keys; right-click to type a value",
+                                    );
                                     if enabled
                                         && ui
                                             .selectable_label(
@@ -899,12 +917,20 @@ impl Desktop {
                         pending = Some((0, self.grand / 100.0));
                     }
                 }
+                if right_clicked(ui, response.rect) {
+                    open_fader = Some(0);
+                }
+                let _ = response
+                    .on_hover_text("Drag or use the arrow keys; right-click to type a value");
                 ui.add_space(4.0);
                 let running = self.snapshot.playing.len();
                 ui.monospace(format!("{running} playback(s) running"));
             });
         if pending.is_some() {
             self.pending_fader = pending;
+        }
+        if let Some(executor) = open_fader {
+            self.open_playback_input(executor);
         }
         if let Some(action) = flash_action {
             self.token(&action);
@@ -1269,9 +1295,9 @@ mod tests {
 
     #[test]
     fn the_sequence_sheet_paints_the_active_row_and_opens_the_editor_on_right_click() {
-        use super::super::input::InputTarget;
         use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
         use openlight_app::{App, AppOptions, JournalChoice};
+        use openlight_desktop::input::InputTarget;
         use std::path::Path;
 
         let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1366,6 +1392,240 @@ mod tests {
             }
         );
         assert_eq!(dialog.text(), "1");
+    }
+
+    fn collect_text_places(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_string(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text_places(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn right_click_on_the_grand_master_opens_the_shared_input() {
+        use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput};
+        use openlight_app::{App, AppOptions, JournalChoice};
+        use openlight_desktop::input::InputTarget;
+        use std::path::Path;
+
+        let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gdtf/openlight-demo-wash.gdtf");
+        let app = App::load(AppOptions {
+            gdtf: vec![gdtf],
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "OpenLight Demo Wash" Mode "4ch""#)
+            .unwrap();
+        let mut desktop = Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1280.0, 800.0));
+        let pane = Rect::from_min_size(pos2(100.0, 100.0), Vec2::new(600.0, 400.0));
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                            desktop.playbacks(ui);
+                        });
+                    });
+            })
+        };
+        let output = run(Vec::new(), &mut desktop);
+        let mut places = Vec::new();
+        for clipped in &output.shapes {
+            collect_text_places(&clipped.shape, &mut places);
+        }
+        let (_, at) = places
+            .iter()
+            .find(|(text, _)| text == "grand master")
+            .expect("the grand master slider is painted");
+        let click: Pos2 = pos2(at.x - 100.0, at.y + 6.0);
+        let secondary = |pos: Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let _ = run(vec![Event::PointerMoved(click)], &mut desktop);
+        let _ = run(vec![secondary(click, true)], &mut desktop);
+        let _ = run(vec![secondary(click, false)], &mut desktop);
+
+        let dialog = desktop
+            .input
+            .as_ref()
+            .expect("right-clicking the grand master opens the dialog");
+        assert_eq!(dialog.target(), InputTarget::Playback { executor: 0 });
+        assert_eq!(
+            dialog.value.title,
+            "[Absolute] Edit 'Grand Master' [0 .. 100]"
+        );
+        assert_eq!(dialog.value.text, "100");
+    }
+
+    #[test]
+    fn right_click_on_an_executor_fader_opens_the_shared_input() {
+        use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput};
+        use openlight_app::{App, AppOptions, JournalChoice};
+        use openlight_desktop::input::InputTarget;
+        use std::path::Path;
+
+        let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gdtf/openlight-demo-wash.gdtf");
+        let app = App::load(AppOptions {
+            gdtf: vec![gdtf],
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "OpenLight Demo Wash" Mode "4ch""#)
+            .unwrap();
+        app.execute("Fixture 1 At Full").unwrap();
+        app.execute("Store Cue 1 Fade 0").unwrap();
+        app.execute("Clear Values").unwrap();
+        app.execute("Assign Executor 1 Sequence 1").unwrap();
+        let mut desktop = Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1280.0, 800.0));
+        let pane = Rect::from_min_size(pos2(100.0, 100.0), Vec2::new(600.0, 400.0));
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                            desktop.playbacks(ui);
+                        });
+                    });
+            })
+        };
+        let output = run(Vec::new(), &mut desktop);
+        let mut places = Vec::new();
+        for clipped in &output.shapes {
+            collect_text_places(&clipped.shape, &mut places);
+        }
+        let (_, at) = places
+            .iter()
+            .find(|(text, _)| text == "1")
+            .expect("the first executor fader is painted");
+        let click: Pos2 = pos2(at.x + 24.0, at.y + 45.0);
+        let secondary = |pos: Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let _ = run(vec![Event::PointerMoved(click)], &mut desktop);
+        let _ = run(vec![secondary(click, true)], &mut desktop);
+        let _ = run(vec![secondary(click, false)], &mut desktop);
+
+        let dialog = desktop
+            .input
+            .as_ref()
+            .expect("right-clicking the executor fader opens the dialog");
+        assert_eq!(dialog.target(), InputTarget::Playback { executor: 1 });
+        assert_eq!(
+            dialog.value.title,
+            "[Absolute] Edit 'Executor 1' [0 .. 100]"
+        );
+        assert_eq!(dialog.value.text, "100");
+    }
+
+    #[test]
+    fn right_click_on_a_patch_address_opens_the_shared_input() {
+        use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
+        use openlight_app::{App, AppOptions, JournalChoice};
+        use openlight_desktop::input::InputTarget;
+        use std::path::Path;
+
+        let gdtf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gdtf/openlight-demo-wash.gdtf");
+        let app = App::load(AppOptions {
+            gdtf: vec![gdtf],
+            start_runtime: false,
+            journal: JournalChoice::Off,
+            ..AppOptions::default()
+        })
+        .unwrap();
+        app.execute(r#"Patch Fixture 1 At 1.001 Type "OpenLight Demo Wash" Mode "4ch""#)
+            .unwrap();
+        let mut desktop = Desktop::for_test(app);
+        desktop.snapshot = desktop.app.snapshot();
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1280.0, 800.0));
+        let pane = Rect::from_min_size(pos2(100.0, 100.0), Vec2::new(900.0, 400.0));
+        let run = |events: Vec<Event>, desktop: &mut Desktop| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..RawInput::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                            desktop.patch(ui);
+                        });
+                    });
+            })
+        };
+        let output = run(Vec::new(), &mut desktop);
+        let mut places = Vec::new();
+        for clipped in &output.shapes {
+            collect_text_places(&clipped.shape, &mut places);
+        }
+        let (_, at) = places
+            .iter()
+            .find(|(text, _)| text == "1.001")
+            .expect("the patch address is painted");
+        let click = pos2(at.x + 6.0, at.y + 6.0);
+        let secondary = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let _ = run(vec![Event::PointerMoved(click)], &mut desktop);
+        let _ = run(vec![secondary(click, true)], &mut desktop);
+        let _ = run(vec![secondary(click, false)], &mut desktop);
+
+        let dialog = desktop
+            .input
+            .as_ref()
+            .expect("right-clicking the address opens the dialog");
+        assert_eq!(
+            dialog.target(),
+            InputTarget::PatchAddress {
+                fixture: 1,
+                type_key: "OpenLight Demo Wash".into(),
+                mode: "4ch".into(),
+                name: "Demo Wash".into(),
+            }
+        );
+        assert_eq!(dialog.value.title, "[Absolute] Edit 'Fixture 1 Patch'");
+        assert_eq!(dialog.text(), "1.001");
     }
 
     #[test]

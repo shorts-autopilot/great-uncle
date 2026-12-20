@@ -1516,7 +1516,10 @@ impl Engine {
     }
 
     fn clear(&mut self, all: bool, values: bool) -> Result<CommandOutcome, CommandError> {
-        if !values {
+        // Bare `Clear` drops the selection first and keeps the programmer
+        // values. Pressed again with nothing selected, it clears the whole
+        // programmer, so the stage returns to the playback values.
+        if !all && !values && !self.desk.selection.is_empty() {
             self.desk.selection.clear();
             // Dropping a highlight is an output change even though no value
             // was touched.
@@ -1525,20 +1528,24 @@ impl Engine {
             }
             return Ok(CommandOutcome::message("Selection cleared"));
         }
-        let targets: Vec<u16> = if all {
-            self.show
-                .fixtures
-                .iter()
-                .map(|fixture| fixture.number)
-                .collect()
-        } else {
-            self.targets(None)?
-        };
-        let label = if all {
-            "all fixtures".to_string()
-        } else {
-            format_fixture_list(&targets)
-        };
+        if all || self.desk.selection.is_empty() {
+            // Clear the whole programmer, not only patched fixtures: an
+            // unpatched fixture can leave a value behind, and it must not
+            // survive a clear that says it emptied the programmer.
+            let cleared = self.desk.programmer.len();
+            let message = self.edit_programmer(|programmer| {
+                programmer.clear();
+                format!(
+                    "Cleared {cleared} programmer value{} on all fixtures",
+                    if cleared == 1 { "" } else { "s" }
+                )
+            });
+            self.desk.selection.clear();
+            self.desk.highlight = false;
+            return Ok(CommandOutcome::message(message));
+        }
+        let targets = self.targets(None)?;
+        let label = format_fixture_list(&targets);
         let mut cleared = 0usize;
         for (number, attributes) in self.desk.programmer.fixtures() {
             if targets.contains(&number) {
@@ -1554,10 +1561,6 @@ impl Engine {
                 if cleared == 1 { "" } else { "s" }
             )
         });
-        if all {
-            self.desk.selection.clear();
-            self.desk.highlight = false;
-        }
         Ok(CommandOutcome::message(message))
     }
 
@@ -5958,22 +5961,17 @@ impl Engine {
         }
 
         // Advance from the running cue's *number*, so deleting or inserting
-        // cues under a running playback cannot make it jump over one.
+        // cues under a running playback cannot make it jump over one. `Go` at
+        // the last cue wraps back to the top of the sequence.
         let index = match self.playback.run(target) {
             Some(run) => sequence.insertion_index(run.cue_number),
             None => 0,
         };
-        if index >= sequence.cues.len() {
-            let last = sequence
-                .cues
-                .last()
-                .map(|cue| format_cue_number(cue.number))
-                .unwrap_or_default();
-            return Ok(CommandOutcome::message(format!(
-                "{} is at the last cue ({last})",
-                target.label()
-            )));
-        }
+        let index = if index >= sequence.cues.len() {
+            0
+        } else {
+            index
+        };
 
         self.playback
             .go(&self.show, target, sequence_number, index, self.clock)
@@ -9079,7 +9077,7 @@ pub const HELP: &[&str] = &[
     "Fixture 1 Gobo / Group 1 Gobo          list the sets and the current one",
     "At Preset Color 3                     apply a stored preset",
     "At 50 / Full / Off                     apply to the current selection",
-    "Clear | Clear Values | Clear All        selection / programmer values",
+    "Clear | Clear Values | Clear All        drop selection, then clear programmer values",
     "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"] [Name \"<name>\"]",
     "Fixture 1 Invert Pan|Tilt Dmx|Encoder [On|Off]   flip a patch channel",
     "Fixture 1 Position 2 0 -3             place fixtures on the virtual stage",
@@ -9587,6 +9585,105 @@ mod tests {
         engine.execute("Clear").unwrap();
         let error = engine.execute("At 25").unwrap_err();
         assert!(error.hint.unwrap().contains("select fixtures"));
+    }
+
+    #[test]
+    fn clear_drops_selection_first_and_then_clears_the_programmer() {
+        let mut engine = engine();
+        let start = engine.clock();
+        engine.tick(start);
+        engine.execute("Fixture 1 At 20").unwrap();
+        engine.execute("Store Cue 1 Fade 0").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Go Sequence 1").unwrap();
+        engine.tick(start);
+        assert_eq!(engine.render().slot(1, 1), Some(51));
+
+        // Program on top of the cue, then press Clear once: the selection goes
+        // and the programmer keeps its value.
+        engine.execute("Fixture 1 At Full").unwrap();
+        engine.tick(start);
+        assert_eq!(engine.render().slot(1, 1), Some(255));
+        let first = engine.execute("Clear").unwrap();
+        assert!(first.lines[0].contains("Selection cleared"), "{first:?}");
+        assert!(engine.desk.selection.is_empty(), "the selection is gone");
+        assert_eq!(
+            engine.desk.programmer.get(1, "Dimmer"),
+            Some(1.0),
+            "the programmer keeps its value"
+        );
+        engine.tick(start);
+        assert_eq!(engine.render().slot(1, 1), Some(255));
+
+        // Clear again with no selection: the programmer empties and the cue
+        // drives the fixture again.
+        let second = engine.execute("Clear").unwrap();
+        assert!(second.lines[0].contains("Cleared"), "{second:?}");
+        assert!(engine.desk.programmer.is_empty());
+        engine.tick(start);
+        assert_eq!(engine.render().slot(1, 1), Some(51));
+    }
+
+    #[test]
+    fn clear_values_without_a_selection_clears_the_whole_programmer() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At 40").unwrap();
+        engine.execute("Clear").unwrap();
+        assert!(engine.desk.selection.is_empty());
+        assert_eq!(engine.desk.programmer.len(), 1, "the value stays");
+        let outcome = engine.execute("Clear Values").unwrap();
+        assert!(outcome.lines[0].contains("all fixtures"), "{outcome:?}");
+        assert!(engine.desk.programmer.is_empty());
+    }
+
+    #[test]
+    fn clear_without_a_selection_also_clears_values_left_by_an_unpatched_fixture() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At 40").unwrap();
+        engine.execute("Unpatch Fixture 1").unwrap();
+        assert!(
+            engine.desk.selection.is_empty(),
+            "unpatch drops the selection"
+        );
+        assert_eq!(engine.desk.programmer.len(), 1, "the value is still stored");
+        engine.execute("Clear").unwrap();
+        assert!(engine.desk.programmer.is_empty());
+    }
+
+    #[test]
+    fn go_at_the_last_cue_wraps_to_the_top_of_the_sequence() {
+        let mut engine = engine();
+        let start = engine.clock();
+        engine.tick(start);
+        engine.execute("Fixture 1 At 20").unwrap();
+        engine.execute("Store Cue 1 Fade 1").unwrap();
+        engine.execute("Clear Values").unwrap();
+        engine.execute("Fixture 1 At 80").unwrap();
+        engine.execute("Store Cue 2 Fade 1").unwrap();
+        engine.execute("Clear Values").unwrap();
+
+        engine.execute("Go").unwrap();
+        engine.tick(start + Duration::from_secs(1));
+        assert_eq!(engine.render().slot(1, 1), Some(51));
+        engine.execute("Go").unwrap();
+        engine.tick(start + Duration::from_secs(2));
+        assert_eq!(engine.render().slot(1, 1), Some(204));
+
+        let wrapped = engine.execute("Go").unwrap();
+        assert!(wrapped.lines[0].contains("cue 1"), "{wrapped:?}");
+        engine.tick(start + Duration::from_secs(3));
+        assert_eq!(
+            engine.render().slot(1, 1),
+            Some(51),
+            "Go at the last cue starts the first cue again"
+        );
+        let active: Vec<_> = engine
+            .playback_rows()
+            .iter()
+            .filter(|row| row.active)
+            .map(|row| row.cue)
+            .collect();
+        assert_eq!(active, vec![1.0]);
     }
 
     #[test]
@@ -10760,7 +10857,7 @@ mod tests {
     }
 
     #[test]
-    fn playback_commands_report_bad_targets_and_ends() {
+    fn playback_commands_report_bad_targets_and_wrap() {
         let mut engine = engine();
         let error = engine.execute("Go").unwrap_err();
         assert!(error.message.contains("no playback"), "{error}");
@@ -10770,7 +10867,10 @@ mod tests {
         engine.execute("Clear All").unwrap();
         engine.execute("Go Sequence 1").unwrap();
         let outcome = engine.execute("Go Sequence 1").unwrap();
-        assert!(outcome.lines[0].contains("last cue"), "{outcome:?}");
+        assert!(
+            outcome.lines[0].contains("cue 1"),
+            "Go at the last cue wraps to the top: {outcome:?}"
+        );
 
         let error = engine.execute("Assign Executor 1 Sequence 9").unwrap_err();
         assert!(error.message.contains("sequence 9"), "{error}");
@@ -13860,7 +13960,10 @@ mod tests {
             .collect();
         assert_eq!(active, vec![(2, 1.0)]);
         let end = engine.execute("Go").unwrap();
-        assert!(end.lines[0].contains("last cue"), "{end:?}");
+        assert!(
+            end.lines[0].contains("cue 1"),
+            "Go at the last cue wraps to the first cue: {end:?}"
+        );
         let start_of_two = engine.execute("Go-").unwrap();
         assert!(
             start_of_two.lines[0].contains("first cue"),

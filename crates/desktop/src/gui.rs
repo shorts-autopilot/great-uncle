@@ -134,7 +134,7 @@ struct Desktop {
     /// The library and insert form, which cover the screen while open.
     patch: PatchUi,
     /// The shared value input dialog, opened by a right-click on an editable
-    /// cell. Session state; nothing is saved until Please runs its command.
+    /// value. Session state; nothing is saved until Please runs its command.
     input: Option<InputDialog>,
     drag: Option<DragState>,
     resize: Option<ResizeState>,
@@ -220,8 +220,6 @@ impl Desktop {
         if ctx.input(|input| input.key_pressed(Key::Escape)) {
             if self.input.is_some() {
                 self.input = None;
-            } else if self.patch.cancel_edit() {
-                // The address editor closes first.
             } else if self.patch.is_open() {
                 let _ = self.patch.back();
             } else if self.show_add_picker {

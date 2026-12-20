@@ -102,16 +102,35 @@ columns, a frozen header row and frozen No column, and the currently running
 cue's row filled blue. A thin line above the table names the active sequence
 and marks it main; if the same sequence runs on two targets, the run that
 started last supplies the highlighted row. Right-clicking a Name, Trig, Fade,
-Delay or MIB cell
-opens the shared input dialog with the stored value, a value field, a keypad
-or trigger/On/Off controls, and a preset column on the right filtered to the
-pool that applies to the value. Cue fields have no preset pool, so that column
-shows "No presets apply to this value." Please or Enter runs one explicit
-`Cue <n> … Sequence <n>` command; Escape or Cancel closes the dialog without a
-change. The Pools window lists every sequence in the Sequences pool: the
-active one is marked `active` and the others offer `Select`, which runs
-`Sequence <n> Select`. Bare `Go`, `Go-` and `Go Cue <n>` play the active
-sequence; an explicit sequence or executor still wins.
+Delay or MIB cell opens the shared input dialog with the stored value; Please
+or Enter runs one explicit `Cue <n> … Sequence <n>` command, and Escape or the
+close button closes the dialog without a change.
+
+The same dialog is shared by every right-click editable value field in the
+app. Its layout follows the desk input interface: an `[Absolute] Edit '…' […]`
+header, the value preview, the numeric keypad with the green Please, red Clear
+and = keys, the edit keys (Back, Del, Home, End, step keys, sign and percent),
+the Specials column (Presets and Channel Sets), the action keys (On, Off,
+Remove, Zero, Full, Normal and the rest greyed where they do not apply), and a
+right-hand panel. Right-clicking an active Encoder Bar box opens it for that
+attribute: the entry is a percentage sent as `At <attribute> <percent>`, the
+panel lists the presets of the tab's feature pool (a chosen preset runs `At
+Preset <pool> <n>` on the selection), and Channel Sets lists the attribute's
+named sets. Right-clicking a Playbacks executor fader or the grand master
+opens it for `Executor <n> At <pc>` or `Master Grand At <pc>`; right-clicking
+a Patch address opens it prefilled with `universe.address` and re-patches the
+fixture. Cue fields, faders and addresses have no preset pool, so the panel
+shows "No presets apply to this value." A rejected value keeps the dialog open
+with its error.
+
+The Pools window lists every sequence in the Sequences pool: the active one is
+marked `active` and the others offer `Select`, which runs `Sequence <n>
+Select`. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence; an
+explicit sequence or executor still wins. `Go` on the last cue of a sequence
+wraps back to its first cue. Bare `Clear` drops the selection first and keeps
+the programmer values; a second `Clear` with nothing selected clears the whole
+programmer, so playback drives the rig again (`Clear Values` does the same
+when nothing is selected).
 
 The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
 cells) that can be resized down to 4 × 2, dragged and closed like any window.
@@ -135,11 +154,14 @@ over the box or dragging the wheel sends the existing `At <attribute>
 step for a discrete wheel, clamped at the ends. The wheel follows the base
 value a command edits, so an effect, grand master or blackout does not change
 the value it steps. With no selection, or no parameter of that feature on the
-selection, all four boxes stay greyed and show a short hint.
+selection, all four boxes stay greyed and show a short hint. Right-clicking an
+active box opens the shared input dialog for that attribute, with the pool's
+presets and the attribute's channel sets on the right.
 
 The Patch window follows the desk's own flow. Its table shows FID, name, type,
-mode and address with the four invert boxes; right-click an address to edit it,
-and click a box to run the matching `Fixture n Invert ...` line. **Insert New
+mode and address with the four invert boxes; right-click an address to edit it
+in the shared input dialog (the entry must look like `1.001`), and click a box
+to run the matching `Fixture n Invert ...` line. **Insert New
 Fixture** opens the library over the whole screen: manufacturer, fixture, mode
 and DMX-layout columns, and **Import Fixture Type**, which opens the system file
 picker. Chosen `.gdtf`/`.olft` files are copied into the user library at
@@ -237,6 +259,10 @@ drag produces `Executor 1 At 63`, not a field write. The model in
 - a keyboard step is 5 % and clamps at both ends;
 - selecting a Sequence row in Pools produces `Sequence 1 Select`, and a
   right-clicked cue field produces one `Cue 1 Fade 2.5 Sequence 1` command;
+- the shared input dialog checks percentages, seconds and patch addresses,
+  turns an encoder entry into `At <attribute> <percent>` or `At Preset <pool>
+  <n>` and a fader entry into `Executor n At <pc>` / `Master Grand At <pc>`,
+  and keeps a rejected value open;
 - adding, removing or resizing a window executes nothing;
 - adding a window chooses the clicked cell when it fits and otherwise the first
   free grid slot, and never overlaps another window;

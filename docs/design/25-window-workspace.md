@@ -128,10 +128,10 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | Window | Intended source | Intended actions |
 |---|---|---|
 | **3D Viewer** | `Listings.rig` | Read-only stage; wheel dolly, left-drag orbit, right-drag pan |
-| **Encoder Bar** | `Listings.sheet_table`, `DeskView.selection` | Eight feature tabs over four encoder boxes; scroll or drag an active wheel to send `At <attribute> <percent>` |
+| **Encoder Bar** | `Listings.sheet_table`, `DeskView.selection` | Eight feature tabs over four encoder boxes; scroll or drag an active wheel to send `At <attribute> <percent>`; right-click an active box to type a value in the shared input dialog with the pool's presets and channel sets |
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` of `Listings.active_sequence` | Read-only cue table; right-click Name, Trig, Fade, Delay or MIB to edit in the shared input dialog |
-| **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master |
+| **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master; right-click a fader or the grand master to type a value in the shared input dialog |
 | **Pools** | `Listings.pools` | Sequences: Select the active sequence; other pools: Use/Off, delete |
 | **Presets** | pool rows where kind is `Preset` | Use/Off, delete |
 | **Groups** | pool rows where kind is `Group` | Use/Off, delete |
@@ -144,7 +144,7 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | **DMX Sheet** | `Snapshot.frame` | Read-only slot values |
 | **Masters** | `DeskView` | Page previous/next, read grand/rate/tempo |
 | **Running Playbacks** | `Snapshot.playing` | Read-only progress |
-| **Patch** | `Listings.sheet`, `Listings.types` | Edit the address (right-click) and four inverts; insert fixtures through the library and its form |
+| **Patch** | `Listings.sheet`, `Listings.types` | Edit the address in the shared input dialog (right-click) and four inverts; insert fixtures through the library and its form |
 | **Status** | `Listings.status` | Read-only status lines |
 
 ### The official catalogue and this build's scope
@@ -215,7 +215,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Pane | Source |
 | --- | --- |
 | Fixture Sheet | `listings.sheet_table`: one row per fixture and one column per attribute the show uses |
-| Patch | `listings.sheet` and `listings.types`, with the address editor and the four inverts |
+| Patch | `listings.sheet` and `listings.types`, with the shared address input dialog and the four inverts |
 | Sequence Sheet | `listings.playback` filtered by `listings.active_sequence`: one row per cue with No, Name, Trig, Fade, Delay and MIB, active cue blue, editable cells open the shared input dialog |
 | Playbacks | `desk.executors` as nine faders plus the grand master |
 | Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools`, filtered by kind; Sequences show `active`/`Select`, other pools `Use`/`Off` and `Del` |
@@ -227,7 +227,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Running Playbacks | `playing`, with target, cue, progress and state |
 | Status | `listings.status`, the same lines the `Status` command prints |
 | 3D Viewer | `listings.rig`: floor, grid, fixture bodies, beams and floor pools, with a camera per window |
-| Encoder Bar | `listings.sheet_table` and `desk.selection`: eight feature tabs over four encoder boxes with virtual wheels, with the tab, drag and scroll state per window |
+| Encoder Bar | `listings.sheet_table` and `desk.selection`: eight feature tabs over four encoder boxes with virtual wheels, with the tab, drag and scroll state per window; right-clicking an active box opens the shared input dialog |
 
 The Fixture Sheet reads each cell in the attribute's own terms — degrees for
 position, percent for intensity, the set name for a wheel — and keeps its
@@ -239,26 +239,41 @@ sequence runs on more than one target).
 
 ### The shared input dialog
 
-Every editable cell opens one dialog instead of growing its own editor:
-`crates/desktop/src/input.rs` holds the headless value kinds (text, seconds,
-trigger, on/off), parsing, current-value text, preset filtering and command
-builders, and `gui/input.rs` draws the popup after the workspace. A right-click
-on a Sequence Sheet cell starts the dialog with the stored value; `Please` or
-Enter runs one command through `Model::run`, so the edit reaches the engine
-exactly like a typed line, and a rejected value keeps the dialog open with the
-error. Escape or Cancel closes it unchanged. The right column always shows the
-presets filtered to the pool that applies to the value; cue fields have no
-preset pool, so it shows the explicit empty state until attribute editors use
-the same dialog.
+Every right-click editable value opens one dialog instead of growing its own
+editor:
+`crates/desktop/src/input.rs` holds the headless value kinds (text, patch
+address, seconds, percent, trigger, on/off), parsing, current-value text,
+preset filtering, key edits and command builders, and `gui/input.rs` draws the
+popup after the workspace. A right-click on a Sequence Sheet cell, an active
+Encoder Bar box, a Playbacks fader or the grand master, or a Patch address
+starts the dialog with the stored value; `Please` or Enter runs one command
+through `Model::run`, so the edit reaches the engine exactly like a typed line,
+and a rejected value keeps the dialog open with the error. Escape or the close
+button closes it unchanged.
+
+The layout follows the desk input interface: an `[Absolute] Edit '<field>'
+[<range>]` title, a value preview (editable unless the value is On/Off or a
+`Go` trigger), the numeric keypad with Please / Clear / =, the edit keys (Back,
+Del, Home, End, step keys, sign, percent), the Specials column with Presets
+and Channel Sets, the desk action keys (On, Off, Remove, Zero, Full, Normal;
+the rest greyed where they do not apply), and a right-hand panel. For an
+encoder attribute the panel lists presets from the tab's feature pool and the
+attribute's named channel sets; choosing a preset runs `At Preset <pool> <n>`
+on the selection, while a percentage entry runs `At <attribute> <percent>`.
+Cue fields, faders and addresses have no preset pool, so the panel shows the
+explicit empty state. A fader or grand master entry runs `Executor n At <pc>`
+or `Master Grand At <pc>`; a patch address re-patches the fixture with `Patch
+Fixture n At <universe.address> ...`.
 
 ### The Patch window
 
 The fixture list is the grandMA3 patch table: FID, name, fixture type, mode,
 address, and the Pan/Tilt DMX and encoder invert boxes. The list holds fixtures
 only; a universe is read from the patch address rather than listed as a row.
-A right-click on the address opens an inline field; pressing
-Enter re-patches that fixture at the new `universe.address`. The four inverts
-are click-to-toggle and run `Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
+A right-click on the address opens the shared input dialog prefilled with the
+current `universe.address`; Please re-patches that fixture at the new
+`universe.address`. The four inverts are click-to-toggle and run
+`Fixture n Invert Pan|Tilt Dmx|Encoder On|Off`.
 
 **Insert New Fixture** covers the screen with the library browser: search,
 Show/Library tabs, manufacturer, fixture, mode and DMX-layout columns, and a
@@ -382,6 +397,11 @@ the input when the rebuild reaches it; there is no second execution path.
     column to keep a parameter column visible, and the Patch footer sizes to the
     tile. A headless GUI test paints every pane at its minimum size at 960 × 600
     and 1440 × 900.
+11. Added the shared desk input dialog on every right-click editable value: Sequence
+    Sheet cells, active Encoder Bar boxes (with presets from the tab's pool and
+    the attribute's channel sets), Playbacks faders and the grand master, and
+    Patch addresses, with the keypad, Specials column, action keys and the
+    Please / Clear / = row.
 
 ## Tests
 
@@ -413,6 +433,16 @@ the input when the rebuild reaches it; there is no second execution path.
   entry; the last entry records the error flag and message.
 - **Existing widget tests** — pool commands, fader commands, cue commands and
   the command-line echo still produce exactly the same text.
+- **Clear and Go** — the engine suite checks that bare `Clear` drops the
+  selection first, a second `Clear` (or `Clear Values` with no selection)
+  clears the whole programmer, and `Go` at the last cue wraps to the first
+  cue.
+- **Shared input dialog** — headless tests cover percent and seconds parsing,
+  keypad keys, action keys, On/Off and trigger edits, preset filtering by
+  pool, channel sets, and the commands for cue, attribute, fader and patch
+  targets; headless egui tests right-click a Sequence Sheet cell, an Encoder
+  box, the grand master and a Patch address, click a keypad key, and press
+  Enter on an On/Off dialog.
 - **Not tested here** — the window has no display in this environment. The
   workspace model, catalogue and command mapping are headless-tested; the
   canvas, first-frame layout, drag feel and resize feel still need a real
