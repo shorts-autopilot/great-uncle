@@ -14,6 +14,7 @@ mod input;
 mod panes;
 mod patch;
 mod picker;
+mod pools;
 mod view3d;
 
 use std::collections::BTreeMap;
@@ -30,6 +31,7 @@ use openlight_desktop::Model;
 use encoder::EncoderBarState;
 use input::InputDialog;
 use patch::PatchUi;
+use pools::{is_pool_window, PoolUi};
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Key, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
@@ -69,6 +71,45 @@ const VIEW3D_FULL_RIG_LIMIT: usize = 64;
 const VIEW3D_LARGE_RIG: usize = 512;
 /// One executor command at most every 33 ms while a fader is dragged.
 const FADER_INTERVAL: Duration = Duration::from_millis(33);
+
+/// A dim backdrop over the workspace under a modal dialog: it blocks clicks
+/// on every window, so nothing behind the dialog can change while it is open.
+fn modal_backdrop(ctx: &egui::Context, id: &'static str) {
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_black_alpha(96));
+        });
+}
+
+/// The top-left corner that centres a dialog of this size on the screen and
+/// keeps it fully on screen.
+fn modal_pos(screen: Rect, width: f32, height: f32) -> Pos2 {
+    Pos2::new(
+        (screen.center().x - width / 2.0).clamp(
+            screen.left() + 8.0,
+            (screen.right() - width - 8.0).max(screen.left() + 8.0),
+        ),
+        (screen.center().y - height / 2.0).max(screen.top() + 8.0),
+    )
+}
+
+/// Whether Enter pressed this frame belongs to the modal dialog: the keyboard
+/// focus must sit inside the dialog window, or be dropped by a single-line
+/// field's Enter, so a background prompt cannot apply the dialog.
+fn enter_in_dialog(ctx: &egui::Context, dialog_rect: Option<Rect>) -> bool {
+    match (dialog_rect, ctx.memory(|memory| memory.focused())) {
+        (Some(rect), Some(id)) => ctx
+            .read_response(id)
+            .is_some_and(|response| rect.contains_rect(response.rect)),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
 
 pub fn run(app: App) -> Result<(), String> {
     let native_options = eframe::NativeOptions {
@@ -136,6 +177,10 @@ struct Desktop {
     /// The shared value input dialog, opened by a right-click on an editable
     /// value. Session state; nothing is saved until Please runs its command.
     input: Option<InputDialog>,
+    /// The pool windows' session state: Store armed and the modal tile
+    /// dialog. Toggled by a pool window's Store button; cleared on Escape or
+    /// when a pool window closes.
+    pool_ui: PoolUi,
     drag: Option<DragState>,
     resize: Option<ResizeState>,
 }
@@ -176,6 +221,7 @@ impl Desktop {
             picker_tab: WindowTab::Common,
             patch: PatchUi::default(),
             input: None,
+            pool_ui: PoolUi::default(),
             drag: None,
             resize: None,
         };
@@ -217,7 +263,7 @@ impl Desktop {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+        if ctx.input(|input| input.key_pressed(Key::Escape)) && !self.pool_ui.escape() {
             if self.input.is_some() {
                 self.input = None;
             } else if self.patch.is_open() {
@@ -420,6 +466,11 @@ impl Desktop {
             self.cameras.remove(&window.id);
             self.viewer_renders.remove(&window.id);
             self.encoders.remove(&window.id);
+            // A closed pool window takes Store and any pool dialog with it, so
+            // Store cannot stay armed with nothing on screen to show it.
+            if is_pool_window(window.kind) {
+                self.pool_ui.close();
+            }
             if self.drag.is_some_and(|drag| drag.id == window.id) {
                 self.drag = None;
             }
@@ -499,6 +550,7 @@ impl eframe::App for Desktop {
         }
         self.workspace_panel(ctx);
         self.input_dialog(ctx);
+        self.pool_dialog(ctx);
         self.flush_fader(ctx);
         ctx.request_repaint_after(Duration::from_millis(16));
     }

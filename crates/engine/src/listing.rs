@@ -514,6 +514,10 @@ pub struct Listings {
     pub active_sequence: Option<u16>,
     pub playback: Vec<PlaybackRow>,
     pub pools: Vec<PoolRow>,
+    /// Feature pools of the preset pool that the loaded fixture types can
+    /// fill, in alphabetical order. A front end adds the pool of any stored
+    /// preset and shows one pool band for each.
+    pub preset_pools: Vec<String>,
     pub timecode: Vec<TimecodeRow>,
     /// The same lines `Status` prints, in the same order.
     pub status: Vec<String>,

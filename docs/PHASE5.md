@@ -686,6 +686,38 @@ stage presets, MVR matrix/mesh import, pixel mapping, saved cameras, render
 quality settings and shadow quality. The display pass on a real screen is still
 required; headless pixel tests, not a viewed window, verify the image here.
 
+## Pool tiles and Store
+
+The Pools, Presets, Groups, Worlds, Filters and Effects windows are grids of
+square tiles, one band per pool: the preset feature pools sit in desk order
+(Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers), and the Pools
+window stacks every pool — presets first, then Sequences, Groups, Worlds,
+Filters and Effects. A slot that holds an object is a lighter tile with the
+object's name; an empty slot is dark and blank apart from its small slot
+number. Each band keeps a full empty row beyond its last stored object, and at
+least two rows for an empty pool. Clicking an object tile runs its recall
+command through the model (a preset applies to the programmer, a group
+selects, a world or filter switches on or off, an effect starts or stops, a
+sequence becomes the active sequence), and right-clicking an occupied tile
+asks before running its `Delete` command.
+
+Each pool window has a `Store` toggle. With Store on, the next tile click opens
+a dialog that asks for the object's name (prefilled on an occupied tile):
+`Please` or Enter runs the pool's `Store` command — `Store Preset <Feature>
+<n> …` for a preset pool, `Store Group`, `Store World`, `Store Effect` with
+the engine defaults, `Store Filter` with the feature pools the fixture types
+declare as chips, or `Store Cue 1 "<name>" Sequence <n>` from a sequence tile
+(the field is `Cue 1 name`, so a new sequence appears with cue 1) — and the
+new or updated tile then shows the stored name. A failed command keeps the
+dialog open with its error; Escape, Cancel, a successful store or closing a
+pool window disarms Store. Both dialogs share one modal scaffold (backdrop,
+centred position, focus-checked Enter), recall dispatch sits on the `Pool`
+enum, and the engine's `Listings` gains `preset_pools`, the feature
+pools the loaded fixture types can fill; the desktop adds stored-preset pools
+and orders the bands. Show and desk formats are unchanged. The tile grid is
+headless and tested, and headless egui tests click real tiles and dialog
+buttons; the window has still not been viewed on a real display here.
+
 ## Presets and update clarity
 
 Every lighting preset is now called a **Preset** everywhere: commands are

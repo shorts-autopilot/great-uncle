@@ -3044,6 +3044,13 @@ impl Engine {
         rows
     }
 
+    /// Feature pools of the preset pool that the loaded fixture types can
+    /// fill, in alphabetical order. A front end adds the pool of any stored
+    /// preset and shows one pool band for each.
+    pub fn preset_pool_names(&self) -> Vec<String> {
+        self.known_pools().into_iter().collect()
+    }
+
     /// Timecode shows, their events and their markers, flat enough for a list.
     pub fn timecode_rows(&self) -> Vec<TimecodeRow> {
         let mut rows = Vec::new();
@@ -3112,6 +3119,7 @@ impl Engine {
                 active_sequence: self.active_sequence(),
                 playback: self.playback_rows(),
                 pools: self.pool_rows(),
+                preset_pools: self.preset_pool_names(),
                 timecode: self.timecode_rows(),
                 status: self.status_lines(),
             }
@@ -14319,6 +14327,27 @@ mod tests {
             .find(|row| row.kind == crate::listing::TimecodeRowKind::Marker)
             .expect("a marker row");
         assert_eq!(marker.action, "Red");
+    }
+
+    #[test]
+    fn listings_name_the_preset_pools_the_fixture_types_can_fill() {
+        let engine = engine();
+        assert_eq!(
+            engine.listings().preset_pools,
+            vec!["Color".to_string(), "Dimmer".to_string()],
+            "the demo wash has Dimmer and Color attributes"
+        );
+        let engine = Engine::new(demo_moving_show());
+        assert_eq!(
+            engine.listings().preset_pools,
+            vec!["Gobo".to_string(), "Position".to_string()],
+            "the moving demo has a gobo and pan"
+        );
+        let engine = Engine::new(Show::new());
+        assert!(
+            engine.listings().preset_pools.is_empty(),
+            "no fixture type means no preset pool to fill"
+        );
     }
 
     #[test]

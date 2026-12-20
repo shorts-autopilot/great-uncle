@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use openlight_app::{format_cue_number, PlaybackRow, TimecodeRowKind};
 use openlight_desktop::input::{cue_field_text, CueField};
-use openlight_desktop::model::{delete_command, pool_command, step_percent};
+use openlight_desktop::model::step_percent;
 use openlight_desktop::workspace::WindowId;
 use openlight_desktop::workspace::WindowKind::{
     self, CommandLine, CommandLineHistory, DmxSheet, Effects, EncoderBar, Filters, FixtureSheet,
@@ -163,12 +163,7 @@ impl Desktop {
             FixtureSheet => self.sheet(ui),
             SequenceSheet => self.sequence_sheet(ui),
             Playbacks => self.playbacks(ui),
-            Pools => self.pools(ui, None),
-            Presets => self.pools(ui, Some("Preset")),
-            Groups => self.pools(ui, Some("Group")),
-            Worlds => self.pools(ui, Some("World")),
-            Filters => self.pools(ui, Some("Filter")),
-            Effects => self.pools(ui, Some("Effect")),
+            Pools | Presets | Groups | Worlds | Filters | Effects => self.pool_window(ui, kind),
             Timecode => self.timecode(ui),
             CommandLine => self.command_line(ui),
             CommandLineHistory => self.command_history(ui),
@@ -640,84 +635,6 @@ impl Desktop {
         }
     }
 
-    fn pools(&mut self, ui: &mut Ui, filter: Option<&str>) {
-        if !self
-            .snapshot
-            .listings
-            .pools
-            .iter()
-            .any(|row| pool_matches(&row.kind, filter))
-        {
-            ui.label(match filter {
-                Some(kind) => format!("No {kind} entries stored."),
-                None => {
-                    "No sequences, presets, groups, worlds, filters or effects stored.".to_string()
-                }
-            });
-            return;
-        }
-        let mut action = None;
-        ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("pools")
-                    .num_columns(6)
-                    .striped(true)
-                    .spacing([12.0, 3.0])
-                    .show(ui, |ui| {
-                        for header in ["", "", "Kind", "No.", "Name", "Detail"] {
-                            ui.monospace(RichText::new(header).strong());
-                        }
-                        ui.end_row();
-                        for row in self
-                            .snapshot
-                            .listings
-                            .pools
-                            .iter()
-                            .filter(|row| pool_matches(&row.kind, filter))
-                        {
-                            if row.kind == "Sequence" {
-                                if row.active {
-                                    ui.label(RichText::new("active").small().color(OK));
-                                } else if ui.small_button("Select").clicked() {
-                                    action = Some(pool_command(
-                                        &row.kind,
-                                        row.number,
-                                        &row.detail,
-                                        row.active,
-                                    ));
-                                }
-                                ui.label("");
-                            } else {
-                                if ui
-                                    .small_button(if row.active { "Off" } else { "Use" })
-                                    .clicked()
-                                {
-                                    action = Some(pool_command(
-                                        &row.kind,
-                                        row.number,
-                                        &row.detail,
-                                        row.active,
-                                    ));
-                                }
-                                if ui.small_button("Del").clicked() {
-                                    action =
-                                        Some(delete_command(&row.kind, row.number, &row.detail));
-                                }
-                            }
-                            ui.monospace(&row.kind);
-                            ui.monospace(row.number.to_string());
-                            ui.monospace(&row.name);
-                            ui.monospace(&row.detail);
-                            ui.end_row();
-                        }
-                    });
-            });
-        if let Some(action) = action {
-            self.token(&action);
-        }
-    }
-
     fn timecode(&mut self, ui: &mut Ui) {
         let rows = &self.snapshot.listings.timecode;
         if rows.is_empty() {
@@ -1163,10 +1080,6 @@ impl Desktop {
             self.focus_command = true;
         }
     }
-}
-
-fn pool_matches(kind: &str, filter: Option<&str>) -> bool {
-    filter.is_none_or(|wanted| kind == wanted)
 }
 
 /// The width of one piece of sheet text at the cell font.

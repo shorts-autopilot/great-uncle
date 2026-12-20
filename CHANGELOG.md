@@ -8,6 +8,24 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- **Data pools as tile grids with Store.** The Pools, Presets, Groups, Worlds,
+  Filters and Effects windows are now grids of square tiles, one band per pool:
+  a slot that holds an object is a lighter tile with the object's name, and an
+  empty slot is dark and blank apart from its small slot number. Each band
+  keeps a full empty row beyond its last stored object. Clicking an object tile
+  recalls it (a preset applies to the programmer, a group selects, a world or
+  filter switches on or off, an effect starts or stops, a sequence becomes the
+  active sequence); right-clicking an occupied tile asks before running its
+  `Delete` command. Each pool window has a `Store` toggle: with Store on, the
+  next tile click opens a dialog that asks for the object's name (prefilled on
+  an occupied tile) and `Please` or Enter runs the pool's `Store` command —
+  preset (`Store Preset <Feature> <n>`), group, world, effect or filter (with
+  feature chips for the pools the fixture types declare), or a sequence
+  (`Store Cue 1 "<name>" Sequence <n>`, which stores cue 1 of a new sequence) —
+  so a new preset appears on its tile with the programmer's values. A failed
+  store keeps the dialog open with its error; Escape, Cancel, a successful
+  store or closing a pool window disarms Store. `Listings` gains
+  `preset_pools`. Show and desk formats are unchanged.
 - **Desk input dialog on every right-click editable value, two-step Clear and Go wrap.**
   The shared input dialog now follows the desk input interface: an
   `[Absolute] Edit '…' […]` header, value preview, numeric keypad with the

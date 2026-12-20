@@ -132,12 +132,12 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` of `Listings.active_sequence` | Read-only cue table; right-click Name, Trig, Fade, Delay or MIB to edit in the shared input dialog |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master; right-click a fader or the grand master to type a value in the shared input dialog |
-| **Pools** | `Listings.pools` | Sequences: Select the active sequence; other pools: Use/Off, delete |
-| **Presets** | pool rows where kind is `Preset` | Use/Off, delete |
-| **Groups** | pool rows where kind is `Group` | Use/Off, delete |
-| **Worlds** | pool rows where kind is `World` | Use/Off, delete |
-| **Filters** | pool rows where kind is `Filter` | Use/Off, delete |
-| **Effects** | pool rows where kind is `Effect` | Use/Off, delete |
+| **Pools** | `Listings.pools`, `Listings.preset_pools` | One tile band per pool: click a tile to recall it, right-click an object tile to delete it, Store then a tile to save there |
+| **Presets** | pool rows where kind is `Preset`, one band per feature pool | Click a preset tile to apply it to the programmer (`At Preset <Feature> <n>`); Store then a tile stores the programmer's values in that feature pool |
+| **Groups** | pool rows where kind is `Group` | Click a tile to select the group (`Group <n>`); Store then a tile stores the selection as a group |
+| **Worlds** | pool rows where kind is `World` | Click a tile to switch the world on or off; Store then a tile stores the selection as a world |
+| **Filters** | pool rows where kind is `Filter` | Click a tile to switch the filter on or off; Store then a tile stores a filter with the chosen features |
+| **Effects** | pool rows where kind is `Effect` | Click a tile to start or stop the effect; Store then a tile stores an effect with the engine defaults |
 | **Timecode Viewer** | `Listings.timecode` | Start, pause, stop, locate, add |
 | **Command Line** | `Model.input`, `Model.message` | Prompt; Enter submits through `Model::submit` |
 | **Command Line History** | `Model.history` | Click a line to recall it into the input |
@@ -160,8 +160,8 @@ are deliberately deferred until their data or surface exists.
 | Category | Present in this build | Deferred, with what is missing |
 |---|---|---|
 | **Common** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, Playbacks, Command Line, Command Line History, DMX Sheet | Content Sheet, Phaser Editor, Recipe Editor, Layout Viewer, Selection Grid, Special Dialog, MAtricks Editor, Xkeys — need cue content, phaser/recipe, layouts, a selection grid, a special dialog, MAtricks state or Xkeys |
-| **Data Pools** | Groups, Worlds and Filters as filtered pool windows; Sequences through Sequence Sheet; Timecodes through Timecode Viewer; Effects through the existing effect pool | Bitmaps, Executor Configurations, Generators, Layouts, Macros, MAtricks, Pages, Plugins, Quickeys, Shapes, Timers — each needs its chapter's data model |
-| **Presets** | One generic Presets window over the existing preset pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, Video — this engine has one preset pool, not the feature-group and media pools |
+| **Data Pools** | Groups, Worlds, Filters and Effects as pool windows of tile bands; Sequences through Sequence Sheet and the Pools window's Sequences band; Timecodes through Timecode Viewer | Bitmaps, Executor Configurations, Generators, Layouts, Macros, MAtricks, Pages, Plugins, Quickeys, Shapes, Timers — each needs its chapter's data model |
+| **Presets** | The Presets window with one tile band per feature pool of the existing preset pool | Dynamic, Phaser, All 2, All Presets, All 4, All 5, Video — this engine has one preset pool grouped by feature, not the media pools |
 | **Pools** | The five live pool kinds: preset, group, world, filter and effect | Show data: Appearances, Data Pools, Gels, Scribbles, Tags, Timecode Slots, Universes, Users. Media: Gobos, Images, Meshes, Sounds, Symbols, Videos. User profile: Cameras, Encoder Bars, Render Qualities, Views — all need resource/media stores or a user profile |
 | **Tools** | 3D Viewer, Encoder Bar, Fixture Sheet, Sequence Sheet, DMX Sheet, Timecode Viewer, Command Line and Command Line History. The desk also exposes its Patch and Status listings as windows; the manual reaches those through other surfaces. | Content Sheet, At Filter, Recipe Editor, Selection Grid, sMArt, Special Dialog, Agenda Viewer, Clock Viewer, Layout Viewer, MAtricks Editor, Phaser Editor, RDM Devices Viewer, Sound Viewer — need content, programmer tools, scheduling, system clocks, layout/media or RDM state |
 | **More** | Playbacks (the desk's fader surface), Masters, Running Playbacks and Command Line History | Bars: Align Bar, command wing Bar, Selection Bar, Step Bar. Playback: Custom Master Section, Xkeys. Info and system: Help, Info, Message Center, Oops, System Info, System Monitor, Trackpad — need bar surfaces, a custom-master editor, help/system data or the message/overlay model |
@@ -170,9 +170,10 @@ are deliberately deferred until their data or surface exists.
 The original picker's five tabs are a smaller adaptation of the manual's seven:
 Command Line History also appears on **Tools**, and Playbacks/Masters appear on
 **Playback**, for quicker access. Two further adaptations are explicit: the
-desk's generic **Pools** window lists its existing pool rows instead of the
-manual's resource/store pools, and **Patch** and **Status** are exposed as
-windows even though the manual does not list them under Add Window. They are
+desk's generic **Pools** window lists its own live pools (the preset feature
+pools, sequences, groups, worlds, filters and effects) as tile bands instead
+of the manual's resource/store pools, and **Patch** and **Status** are exposed
+as windows even though the manual does not list them under Add Window. They are
 useful views over the same snapshot, not claims of feature parity.
 
 The catalogue is additive: when a deferred subsystem gets a snapshot listing,
@@ -218,7 +219,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Patch | `listings.sheet` and `listings.types`, with the shared address input dialog and the four inverts |
 | Sequence Sheet | `listings.playback` filtered by `listings.active_sequence`: one row per cue with No, Name, Trig, Fade, Delay and MIB, active cue blue, editable cells open the shared input dialog |
 | Playbacks | `desk.executors` as nine faders plus the grand master |
-| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools`, filtered by kind; Sequences show `active`/`Select`, other pools `Use`/`Off` and `Del` |
+| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools` and `listings.preset_pools` as tile bands: one per pool, object tiles lighter with their name, empty slots dark; click recalls, right-click confirms a delete, Store then a tile saves |
 | Timecode Viewer | `listings.timecode`, with `Start`/`Pause`/`Stop`/`Locate`/`Add` |
 | Command Line | the shared prompt, `model.message` and the last echo |
 | Command Line History | `model.history` with the same prompt |
@@ -264,6 +265,79 @@ entry runs `At <attribute> <percent>`. Cue fields, faders and addresses have
 no preset pool, so the list shows the explicit empty state. A fader or grand master entry runs `Executor n At <pc>`
 or `Master Grand At <pc>`; a patch address re-patches the fixture with `Patch
 Fixture n At <universe.address> ...`.
+
+### Data pools as tile grids
+
+Every pool window is a grid of square tiles over `Listings.pools`, one band per
+pool. The **Presets** window stacks the preset feature pools in desk order
+(Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, then any other
+pool the show or a stored preset uses); the **Groups**, **Worlds**,
+**Filters** and **Effects** windows show their own pool; the **Pools** window
+stacks all of them: the preset pools first, then Sequences, Groups, Worlds,
+Filters and Effects.
+
+- Each band has a header block on the left (teal for a preset pool, blue-grey
+  for a data pool) with a caption (`Preset 4`, `Data Pool`) over the pool name,
+  and a grid of 62-point square tiles to the right. A tile's slot number is its
+  position in the pool: 1, 2, 3 … across each row.
+- A slot that holds an object is a lighter tile with the object's name, or its
+  default label (`Color 3`, `Group 2`) when it has no name. A slot without an
+  object is dark and blank apart from its small slot number. A band shows every
+  row that holds an object plus one full empty row beyond it, and at least two
+  rows for an empty pool, so there is always a dark tile to store into.
+- The tile grid is computed from the pane width in `crates/desktop/src/pools.rs`:
+  `pool_columns` fits as many whole squares beside the header as the width
+  allows, `band_rows` derives the visible rows, and only rows inside the scroll
+  viewport are painted and hit-tested, so a band with a high object number
+  stays cheap. Both scrollbars appear when the grid or the stacked bands exceed
+  the pane.
+- Clicking an object tile runs the pool's recall command through `Model::run`:
+  a preset applies `At Preset <Feature> <n>` to the selection, a group runs
+  `Group <n>`, a world or filter switches on or off (`World <n>` / `World All`,
+  `Filter <n>` / `Filter All`), an effect starts or stops (`Effect <n> On` /
+  `Effect <n> Off`) and a sequence runs `Sequence <n> Select`. An active world,
+  filter, effect or sequence tile has the accent border. Hovering says what the
+  object is and what a click does.
+- Right-clicking an occupied tile of a preset, group, world, filter or effect
+  pool opens a confirmation dialog (`Delete Preset Color 3`); `Delete` runs the
+  existing `Delete` command, and nothing is deleted before the confirmation.
+  Sequences have no delete command and no right-click action.
+- Every pool window has a `Store` bar at the top. Its toggle arms Store (one
+  global mode, like the desk's Store key): the button turns orange, the bar
+  says `Store on: click a tile to save there`, and the next left-click on a
+  tile, dark or occupied, opens the **Store** dialog. The dialog names its
+  command (`Store Preset Color 1`) and says what will be captured: the
+  programmer's values of that feature for the selection (presets), the current
+  selection (groups and worlds), the engine defaults (effects) or the chosen
+  feature pools (filters). It has a Name field, prefilled with the stored name
+  when the slot already holds an object; a filter also shows the feature pools
+  the loaded fixture types declare as selectable chips, and needs at least one.
+  For a sequence the field is `Cue 1 name`: the Store runs
+  `Store Cue 1 "<name>" Sequence <n>`, which stores the programmer as cue 1 of
+  a new sequence and names that cue (an occupied sequence tile merges the
+  programmer into its cue 1, keeping the cue's name when the field is empty).
+  The effect dialog says the store uses the engine defaults and, on an occupied
+  tile, that the stored effect is replaced with them. `Please` or Enter in the
+  name field runs the pool's `Store` command through `Model::run` and closes
+  the dialog; a new or renamed tile then shows its name, and a new sequence
+  tile appears with its cue count. A failed command keeps the dialog open with
+  the error message, and Store stays armed until it succeeds, is toggled off,
+  or Escape closes the dialog. Escape, Cancel or a successful store disarms
+  Store.
+- The pool dialog shares the input dialog's modal scaffold in `gui.rs`
+  (`modal_backdrop`, `modal_pos`, `enter_in_dialog`): the dim click-blocking
+  backdrop, the centred on-screen position and the rule that Enter applies
+  only while the keyboard focus is inside the dialog. Both Store arming and
+  the open dialog live in one `PoolUi` struct, so Escape, Cancel and closing a
+  pool window (`×`) clear them together; closing any pool window while Store
+  is armed disarms it, so Store never stays on with nothing on screen to show
+  it.
+- Recall dispatch lives on `Pool::recall_command` next to the enum (not on
+  strings or in `model.rs`), and the desk order of the preset pools is checked
+  against the Encoder Bar tabs by a unit test.
+- With Store off, the bar shows the last command message, so a recall or a
+  rejected command reads in the window itself (red when it failed) as well as
+  in the Command Line History.
 
 ### The Patch window
 
@@ -403,6 +477,12 @@ the input when the rebuild reaches it; there is no second execution path.
     Patch addresses, with the keypad, the Please / Clear / = row and one list
     beside it (Channel Sets for a discrete attribute, otherwise Presets); the
     edit keys, Specials toggles and desk action keys were removed globally.
+12. Reworked the pool windows into the data-pool grid: one band of square tiles
+    per pool (preset feature pools in desk order, then the live data pools),
+    object tiles named and lighter, empty slots dark and blank, click to recall
+    and right-click to confirm a delete; added the global Store toggle, its
+    name dialog for every storable pool with filter feature chips, and
+    `Listings.preset_pools` for the feature pools the fixture types declare.
 
 ## Tests
 
@@ -445,6 +525,21 @@ the input when the rebuild reaches it; there is no second execution path.
   master and a Patch address, click a keypad key, press Enter on an On/Off
   dialog, and check that the dialog paints only the keypad and its one list
   (Presets, or Channel Sets for a discrete value).
+- **Data pool grids** — headless model tests cover band order and captions,
+  tile-column and band-row geometry (always a dark row to store into), tile
+  labels, store and delete commands with quoting for every pool, filter
+  feature choices, tooltips and store notes. Headless egui tests paint the
+  Presets window (one lighter named tile per stored preset in a 62-point
+  square, dark empty slots beside it), click an object tile to apply the
+  preset to the programmer, Store then an empty tile, type a name, press
+  Please and check the preset appears with the stored value, store over an
+  occupied tile with Enter, reject a filter store without features and close
+  it with Escape, and right-click an occupied tile to delete it only after
+  confirming. Further headless egui tests click a Group tile (selection
+  changes), and World, Filter, Effect and Sequence tiles (each switches on,
+  off or active), store a Group and a Filter with a chosen feature chip, store
+  cue 1 on an empty sequence tile, toggle Store off, cancel the dialog, and
+  check that closing a pool window clears Store and its dialog.
 - **Not tested here** — the window has no display in this environment. The
   workspace model, catalogue and command mapping are headless-tested; the
   canvas, first-frame layout, drag feel and resize feel still need a real
@@ -454,8 +549,10 @@ the input when the rebuild reaches it; there is no second execution path.
 
 - No saved views, layouts, multiple screens, view buttons or quickeys. The
   screen is session-local and starts blank.
-- No drag-and-drop of pool objects, no window settings pop-ups, no column
-  editor or themes editor.
+- No drag-and-drop of pool objects, no multi-selection or pages in a pool
+  grid (a band shows its stored objects plus one empty row, so a higher slot
+  number is stored from the command line), no window settings pop-ups, no
+  column editor or themes editor.
 - No layout viewer, content sheet, phaser/recipe editor, selection grid,
   special dialog, MAtricks editor, Xkeys, RDM, media or plugin windows. The 3D
   Viewer is the one visual stage this build has; its own boundaries (no

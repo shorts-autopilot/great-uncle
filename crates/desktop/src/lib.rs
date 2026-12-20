@@ -9,9 +9,11 @@ pub mod encoder;
 pub mod input;
 pub mod model;
 pub mod patch;
+pub mod pools;
 pub mod view3d;
 pub mod workspace;
 
 pub use encoder::{EncoderParameter, EncoderTab, ENCODER_COUNT};
 pub use model::{CommandHistory, Model};
+pub use pools::Pool;
 pub use workspace::{GridRect, Window, WindowId, WindowKind, WindowTab, Workspace, COLUMNS, ROWS};

@@ -16,10 +16,10 @@ use eframe::egui::{
 use openlight_app::{CueTriggerKind, PoolRow, SheetRow};
 use openlight_desktop::encoder::EncoderParameter;
 use openlight_desktop::input::{
-    applicable_presets, format_percent_value, CueField, InputEdit, ValueInput, ValueKind,
+    applicable_presets, format_percent_value, CueField, InputEdit, ValueInput,
 };
 
-use super::{Desktop, DANGER, MUTED};
+use super::{enter_in_dialog, modal_backdrop, modal_pos, Desktop, DANGER, MUTED};
 
 const KEY: [f32; 2] = [48.0, 34.0];
 const KEY_GAP: f32 = 4.0;
@@ -267,24 +267,10 @@ impl Desktop {
             return;
         };
         let pools = &self.snapshot.listings.pools;
-        let screen = ctx.screen_rect();
-        let pos = egui::pos2(
-            (screen.center().x - DIALOG_WIDTH / 2.0).clamp(
-                screen.left() + 8.0,
-                (screen.right() - DIALOG_WIDTH - 8.0).max(screen.left() + 8.0),
-            ),
-            (screen.center().y - DIALOG_HEIGHT / 2.0).max(screen.top() + 8.0),
-        );
-        // A dim backdrop under the dialog blocks clicks on the workspace, so
-        // another value cannot replace the entry while the dialog is open.
-        egui::Area::new(egui::Id::new("value-input-backdrop"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_black_alpha(96));
-            });
+        let pos = modal_pos(ctx.screen_rect(), DIALOG_WIDTH, DIALOG_HEIGHT);
+        // The dim backdrop blocks clicks on the workspace, so another value
+        // cannot replace the entry while the dialog is open.
+        modal_backdrop(ctx, "value-input-backdrop");
         let mut open = true;
         let mut apply = false;
         let mut enter_pressed = false;
@@ -425,18 +411,8 @@ impl Desktop {
             });
         // Enter applies only when the dialog owns the keyboard focus; a
         // background prompt that kept focus must not apply this dialog.
-        if enter_pressed {
-            let dialog_rect = window.as_ref().map(|shown| shown.response.rect);
-            let focus_inside = match (dialog_rect, ctx.memory(|memory| memory.focused())) {
-                (Some(rect), Some(id)) => ctx
-                    .read_response(id)
-                    .is_some_and(|response| rect.contains_rect(response.rect)),
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
-            if focus_inside {
-                apply = true;
-            }
+        if enter_pressed && enter_in_dialog(ctx, window.as_ref().map(|shown| shown.response.rect)) {
+            apply = true;
         }
         if apply {
             let Some(dialog) = self.input.take() else {
@@ -508,7 +484,7 @@ mod tests {
     use eframe::egui::{Context, Event, Modifiers, Pos2, RawInput, Rect, Vec2};
     use openlight_app::{App, AppOptions, JournalChoice};
     use openlight_desktop::encoder::{encoder_slots, EncoderTab};
-    use openlight_desktop::input::{parse_percent, InputTarget};
+    use openlight_desktop::input::{parse_percent, InputTarget, ValueKind};
     use std::path::Path;
 
     fn app_with_cue() -> App {

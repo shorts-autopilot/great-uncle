@@ -37,7 +37,8 @@ and list panes scroll or resize so their controls stay reachable.
 Each placed window draws its pane from `App::snapshot()`: the fixture sheet from
 `listings.sheet_table`, the patch table from `listings.sheet` and
 `listings.types`, the sequence sheet from `listings.playback` filtered by
-`listings.active_sequence`, the five pool views from `listings.pools`, the timecode viewer from
+`listings.active_sequence`, the pool windows from `listings.pools` and
+`listings.preset_pools`, the timecode viewer from
 `listings.timecode`, the 3D Viewer from `listings.rig`, the Encoder Bar from
 `listings.sheet_table` and the selection, Status from `listings.status`, the
 DMX sheet from `frame`, and the master, playback and running views from `desk`
@@ -123,14 +124,44 @@ fixture. Cue fields, faders and addresses have no preset pool, so the list
 shows "No presets apply to this value." A rejected value keeps the dialog open
 with its error.
 
-The Pools window lists every sequence in the Sequences pool: the active one is
-marked `active` and the others offer `Select`, which runs `Sequence <n>
-Select`. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence; an
-explicit sequence or executor still wins. `Go` on the last cue of a sequence
-wraps back to its first cue. Bare `Clear` drops the selection first and keeps
-the programmer values; a second `Clear` with nothing selected clears the whole
-programmer, so playback drives the rig again (`Clear Values` does the same
-when nothing is selected).
+Every pool window is a grid of square tiles, one band per pool. The Presets
+window stacks the preset feature pools in desk order (Dimmer, Position, Gobo,
+Color, Beam, Focus, Control, Shapers, then any other pool the show or a stored
+preset uses); Groups, Worlds, Filters and Effects show their own pool; the
+Pools window stacks all of them — the preset pools first, then Sequences,
+Groups, Worlds, Filters and Effects. A band has a coloured header block (teal
+for a preset pool, blue-grey for a data pool) with `Preset 4` or `Data Pool`
+above the pool name, and 62-point square slots to the right. A slot that holds
+an object is a lighter tile with the object's name; a slot without an object
+is dark and blank apart from its slot number. Each band always shows one full
+empty row beyond its last stored object (two rows for an empty pool), so there
+is always a dark tile to store into. Clicking an object tile recalls it: a
+preset runs `At Preset <Feature> <n>` on the selection, a group `Group <n>`, a
+world or filter toggles `World <n>`/`World All` or `Filter <n>`/`Filter All`,
+an effect toggles `Effect <n> On`/`Off`, and a sequence runs `Sequence <n>
+Select`. An active object has an accent border. Right-clicking an occupied
+tile asks before running the matching `Delete` command; sequences have no
+delete command.
+
+Every pool window has a `Store` toggle at the top. With Store on (orange), the
+next tile click opens a dialog that names its command (`Store Preset Color 1`)
+and asks for the object's name, prefilled with the stored name when the slot
+already holds an object. `Please` or Enter runs the pool's `Store` command
+through the model — `Store Preset <Feature> <n>`, `Store Group <n>`,
+`Store World <n>`, `Store Effect <n>` (engine defaults; the dialog says an
+occupied tile is replaced with them) or `Store Filter <n> … <features>`, where
+the dialog offers the feature pools the fixture types declare as chips. On a
+sequence tile the field is `Cue 1 name` and the store runs `Store Cue 1
+"<name>" Sequence <n>`: a new sequence appears with one cue, and an occupied
+sequence tile merges the programmer into its cue 1. The new or renamed tile
+then shows its name (or its default label). A rejected command keeps the
+dialog open with its error and Store stays armed; Escape, Cancel or a
+successful store disarms it, and closing a pool window also disarms Store and
+closes its dialog. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence;
+an explicit sequence or executor still wins. `Go` on the last cue of a sequence wraps back to its first cue.
+Bare `Clear` drops the selection first and keeps the programmer values; a
+second `Clear` with nothing selected clears the whole programmer, so playback
+drives the rig again (`Clear Values` does the same when nothing is selected).
 
 The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
 cells) that can be resized down to 4 × 2, dragged and closed like any window.
@@ -232,7 +263,7 @@ a convention.
 pub struct Snapshot {
     pub revision: u64,
     pub show_name: String,
-    pub listings: Listings,   // sheet table and rows, playback, pools, timecode, status
+    pub listings: Listings,   // sheet table and rows, playback, pools and preset pools, timecode, status
     pub frame: OutputFrame,
     pub desk: DeskView,
     pub playing: Vec<PlaybackView>,
@@ -257,7 +288,10 @@ drag produces `Executor 1 At 63`, not a field write. The model in
 
 - a 0..1 fader position maps to a whole 0..100 % command;
 - a keyboard step is 5 % and clamps at both ends;
-- selecting a Sequence row in Pools produces `Sequence 1 Select`, and a
+- clicking a pool tile produces its recall command (a preset tile runs
+  `At Preset Color 1`, a sequence tile `Sequence 1 Select`), Store then a tile
+  produces the pool's `Store` command with the typed name, and confirming a
+  right-clicked object tile produces its `Delete` command; a
   right-clicked cue field produces one `Cue 1 Fade 2.5 Sequence 1` command;
 - the shared input dialog checks percentages, seconds and patch addresses,
   turns an encoder entry into `At <attribute> <percent>` or `At Preset <pool>
