@@ -177,9 +177,9 @@ struct Desktop {
     /// The shared value input dialog, opened by a right-click on an editable
     /// value. Session state; nothing is saved until Please runs its command.
     input: Option<InputDialog>,
-    /// The pool windows' session state: Store armed and the modal tile
-    /// dialog. Toggled by a pool window's Store button; cleared on Escape or
-    /// when a pool window closes.
+    /// The pool windows' session state: the modal tile dialog. Opened by a
+    /// tile click while the command line has `Store` in it; cleared on Escape,
+    /// Cancel or when a pool window closes.
     pool_ui: PoolUi,
     drag: Option<DragState>,
     resize: Option<ResizeState>,
@@ -263,8 +263,12 @@ impl Desktop {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.key_pressed(Key::Escape)) && !self.pool_ui.escape() {
-            if self.input.is_some() {
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            if self.pool_ui.escape() {
+                // Escape cancels the open pool dialog and any Store in the
+                // command line with it.
+                self.clear_store_command();
+            } else if self.input.is_some() {
                 self.input = None;
             } else if self.patch.is_open() {
                 let _ = self.patch.back();
@@ -466,8 +470,7 @@ impl Desktop {
             self.cameras.remove(&window.id);
             self.viewer_renders.remove(&window.id);
             self.encoders.remove(&window.id);
-            // A closed pool window takes Store and any pool dialog with it, so
-            // Store cannot stay armed with nothing on screen to show it.
+            // A closed pool window takes any open pool dialog with it.
             if is_pool_window(window.kind) {
                 self.pool_ui.close();
             }

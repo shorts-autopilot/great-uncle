@@ -143,21 +143,27 @@ Select`. An active object has an accent border. Right-clicking an occupied
 tile asks before running the matching `Delete` command; sequences have no
 delete command.
 
-Every pool window has a `Store` toggle at the top. With Store on (orange), the
-next tile click opens a dialog that names its command (`Store Preset Color 1`)
-and asks for the object's name, prefilled with the stored name when the slot
-already holds an object. `Please` or Enter runs the pool's `Store` command
-through the model — `Store Preset <Feature> <n>`, `Store Group <n>`,
-`Store World <n>`, `Store Effect <n>` (engine defaults; the dialog says an
-occupied tile is replaced with them) or `Store Filter <n> … <features>`, where
-the dialog offers the feature pools the fixture types declare as chips. On a
-sequence tile the field is `Cue 1 name` and the store runs `Store Cue 1
-"<name>" Sequence <n>`: a new sequence appears with one cue, and an occupied
-sequence tile merges the programmer into its cue 1. The new or renamed tile
-then shows its name (or its default label). A rejected command keeps the
-dialog open with its error and Store stays armed; Escape, Cancel or a
-successful store disarms it, and closing a pool window also disarms Store and
-closes its dialog. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence;
+There is no Store button. The command line is the switch: type `Store` in the
+command line prompt of the Command Line or Command Line History window. When
+the line has `Store` in it (the whole word, in any letter case), the status
+line at the top of every pool window turns orange and says `Store in the
+command line: click a tile to save there`, and the next tile click, dark or
+occupied, opens a dialog that names its command (`Store Preset Color 1`) and
+asks for the object's name, prefilled
+with the stored name when the slot already holds an object. `Please` or Enter
+runs the pool's `Store` command through the model — `Store Preset <Feature>
+<n>`, `Store Group <n>`, `Store World <n>`, `Store Effect <n>` (engine
+defaults; the dialog says an occupied tile is replaced with them) or `Store
+Filter <n> … <features>`, where the dialog offers the feature pools the
+fixture types declare as chips. On a sequence tile the field is `Cue 1 name`
+and the store runs `Store Cue 1 "<name>" Sequence <n>`: a new sequence appears
+with one cue, and an occupied sequence tile merges the programmer into its cue
+1. The new or renamed tile then shows its name (or its default label). A
+rejected command keeps the dialog open with its error and keeps Store in the
+command line; a successful store clears the command line, and Escape or Cancel
+closes the dialog and clears Store from the command line. Closing a pool
+window closes its dialog. With no Store in the command line the bar shows the
+last command message. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence;
 an explicit sequence or executor still wins. `Go` on the last cue of a sequence wraps back to its first cue.
 Bare `Clear` drops the selection first and keeps the programmer values; a
 second `Clear` with nothing selected clears the whole programmer, so playback
@@ -289,9 +295,10 @@ drag produces `Executor 1 At 63`, not a field write. The model in
 - a 0..1 fader position maps to a whole 0..100 % command;
 - a keyboard step is 5 % and clamps at both ends;
 - clicking a pool tile produces its recall command (a preset tile runs
-  `At Preset Color 1`, a sequence tile `Sequence 1 Select`), Store then a tile
-  produces the pool's `Store` command with the typed name, and confirming a
-  right-clicked object tile produces its `Delete` command; a
+  `At Preset Color 1`, a sequence tile `Sequence 1 Select`), a tile click while
+  the command line has `Store` produces the pool's `Store` command with the
+  typed name, and confirming a right-clicked object tile produces its `Delete`
+  command; a
   right-clicked cue field produces one `Cue 1 Fade 2.5 Sequence 1` command;
 - the shared input dialog checks percentages, seconds and patch addresses,
   turns an encoder entry into `At <attribute> <percent>` or `At Preset <pool>

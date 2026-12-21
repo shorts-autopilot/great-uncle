@@ -5,9 +5,10 @@
 //! square slots. A slot with an object is a lighter tile with its name; an
 //! empty slot stays dark and blank. Clicking an object tile runs the command
 //! that recalls it; right-clicking an occupied tile asks before deleting it.
-//! `Store` arms the next tile click: the dialog asks for the object's name
-//! (cue 1's name for a sequence) and `Please` runs that pool's `Store`
-//! command through `Model::run`.
+//! When the command line has `Store` in it, a click on any tile opens the
+//! Store dialog instead: it asks for the object's name (cue 1's name for a
+//! sequence) and `Please` runs that pool's `Store` command through
+//! `Model::run`.
 
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, FontId, Key, Rect, RichText, ScrollArea, Sense, Stroke,
@@ -16,15 +17,12 @@ use eframe::egui::{
 use openlight_app::PoolRow;
 use openlight_desktop::pools::{
     band_height, band_rows, filter_choices, object_label, pool_bands, pool_columns,
-    preset_features, store_note, stored_name, tile_label, tile_tooltip, Pool, POOL_BAND_GAP,
-    POOL_GAP, POOL_HEADER_WIDTH, POOL_TILE,
+    preset_features, store_note, store_pending, stored_name, tile_label, tile_tooltip, Pool,
+    POOL_BAND_GAP, POOL_GAP, POOL_HEADER_WIDTH, POOL_TILE,
 };
 use openlight_desktop::workspace::WindowKind;
 
-use super::{
-    enter_in_dialog, modal_backdrop, modal_pos, Desktop, ACCENT, DANGER, MUTED, SCREEN,
-    WINDOW_HEADER,
-};
+use super::{enter_in_dialog, modal_backdrop, modal_pos, Desktop, ACCENT, DANGER, MUTED};
 
 /// A stored object's slot: lighter than the empty slots around it.
 const TILE_FILL: Color32 = Color32::from_rgb(66, 72, 84);
@@ -154,40 +152,25 @@ impl PoolDialog {
     }
 }
 
-/// The pool windows' session state: whether Store is armed and the modal
-/// dialog a tile click opened. One owner, so arming, the dialog and the reset
-/// on Escape or a closed window stay together; nothing here is saved.
+/// The pool windows' session state: the modal dialog a tile click opened. One
+/// owner, so the dialog and its reset on Escape or a closed window stay
+/// together; nothing here is saved.
 #[derive(Debug, Default)]
 pub(super) struct PoolUi {
-    /// Store is armed: the next pool tile click opens the Store dialog for
-    /// that slot.
-    store_mode: bool,
     /// The dialog above the workspace: the Store name prompt or the delete
     /// confirmation for one pool tile.
     dialog: Option<PoolDialog>,
 }
 
 impl PoolUi {
-    /// Escape cancels the open dialog and disarms Store, or disarms Store
-    /// alone. Returns `false` when neither was active, so the key falls
-    /// through to the rest of the desk.
+    /// Escape cancels the open dialog. Returns `false` when there is none, so
+    /// the key falls through to the rest of the desk.
     pub(super) fn escape(&mut self) -> bool {
-        if self.dialog.is_some() {
-            self.dialog = None;
-            self.store_mode = false;
-            true
-        } else if self.store_mode {
-            self.store_mode = false;
-            true
-        } else {
-            false
-        }
+        self.dialog.take().is_some()
     }
 
-    /// A pool window closed: Store and any pool dialog end with it, so Store
-    /// cannot stay armed with nothing on screen to show it.
+    /// A pool window closed: any pool dialog ends with it.
     pub(super) fn close(&mut self) {
-        self.store_mode = false;
         self.dialog = None;
     }
 }
@@ -216,8 +199,9 @@ fn stored_filter_features(row: &PoolRow) -> Vec<String> {
 }
 
 impl Desktop {
-    /// Draw a pool window: the Store bar over one band of square tiles for
-    /// each pool the window shows.
+    /// Draw a pool window: a status bar over one band of square tiles for
+    /// each pool the window shows. With `Store` in the command line the bar
+    /// says so and a tile click opens the Store dialog instead of recalling.
     pub(super) fn pool_window(&mut self, ui: &mut Ui, kind: WindowKind) {
         let known = self.snapshot.listings.preset_pools.clone();
         let pools = self.snapshot.listings.pools.clone();
@@ -227,41 +211,17 @@ impl Desktop {
         }
         // The ordered preset pool list numbers the bands: Preset 1 is Dimmer.
         let ordered = preset_features(&known, &pools);
-        let mut toggle = false;
-        let armed = self.pool_ui.store_mode;
-        ui.horizontal(|ui| {
-            let button = egui::Button::new(RichText::new("Store").color(if armed {
-                SCREEN
-            } else {
-                Color32::from_gray(228)
-            }))
-            .fill(if armed { ACCENT } else { WINDOW_HEADER })
-            .stroke(Stroke::new(
-                1.0_f32,
-                if armed {
-                    ACCENT
-                } else {
-                    Color32::from_rgb(52, 59, 70)
-                },
-            ))
-            .corner_radius(2);
-            if ui
-                .add(button)
-                .on_hover_text(
-                    "Arm Store, then click a pool tile to save the programmer or selection there",
-                )
-                .clicked()
-            {
-                toggle = true;
-            }
-            let (text, colour) = if armed {
-                ("Store on: click a tile to save there".to_string(), ACCENT)
-            } else {
-                let colour = if self.model.error { DANGER } else { MUTED };
-                (self.model.message.clone(), colour)
-            };
-            ui.add(egui::Label::new(RichText::new(text).small().color(colour)).truncate());
-        });
+        let storing = store_pending(&self.model.input);
+        let (text, colour) = if storing {
+            (
+                "Store in the command line: click a tile to save there".to_string(),
+                ACCENT,
+            )
+        } else {
+            let colour = if self.model.error { DANGER } else { MUTED };
+            (self.model.message.clone(), colour)
+        };
+        ui.add(egui::Label::new(RichText::new(text).small().color(colour)).truncate());
         ui.add_space(4.0);
 
         let mut action: Option<TileAction> = None;
@@ -305,7 +265,7 @@ impl Desktop {
                                 Vec2::splat(POOL_TILE),
                             );
                             let row = rows.iter().find(|row| row.number == number).copied();
-                            let actionable = row.is_some() || armed;
+                            let actionable = row.is_some() || storing;
                             let response = ui.interact(
                                 tile,
                                 ui.id()
@@ -326,12 +286,12 @@ impl Desktop {
                                 label.as_deref(),
                                 active,
                                 response.hovered(),
-                                armed,
+                                storing,
                             );
                             let response = response
-                                .on_hover_text(tile_tooltip(pool, row, number, active, armed));
+                                .on_hover_text(tile_tooltip(pool, row, number, active, storing));
                             if response.clicked() {
-                                if armed {
+                                if storing {
                                     action = Some(TileAction::Store {
                                         pool: pool.clone(),
                                         number,
@@ -340,7 +300,7 @@ impl Desktop {
                                 } else if let Some(row) = row {
                                     action = Some(TileAction::Recall(pool.recall_command(row)));
                                 }
-                            } else if response.secondary_clicked() && !armed && pool.deletable() {
+                            } else if response.secondary_clicked() && !storing && pool.deletable() {
                                 if let Some(row) = row {
                                     action = Some(TileAction::Delete {
                                         pool: pool.clone(),
@@ -355,9 +315,6 @@ impl Desktop {
                 }
             });
 
-        if toggle {
-            self.pool_ui.store_mode = !self.pool_ui.store_mode;
-        }
         match action {
             Some(TileAction::Store { pool, number, row }) => {
                 self.open_store_dialog(pool, number, row);
@@ -367,7 +324,6 @@ impl Desktop {
             }
             Some(TileAction::Delete { pool, number, row }) => {
                 self.input = None;
-                self.pool_ui.store_mode = false;
                 self.pool_ui.dialog = Some(PoolDialog::delete(pool, number, row.as_ref()));
             }
             None => {}
@@ -384,6 +340,14 @@ impl Desktop {
         };
         self.input = None;
         self.pool_ui.dialog = Some(PoolDialog::store(pool, number, row.as_ref(), choices));
+    }
+
+    /// Clear the command line when it carries `Store`: a finished, cancelled or
+    /// dismissed store consumes the keyword.
+    pub(super) fn clear_store_command(&mut self) {
+        if store_pending(&self.model.input) {
+            self.model.input.clear();
+        }
     }
 
     /// Draw the pool dialog, if one is open, above the workspace.
@@ -546,9 +510,7 @@ impl Desktop {
             };
             match command {
                 Ok(command) => match self.model.run(&self.app, &command) {
-                    Ok(_) => {
-                        self.pool_ui.store_mode = false;
-                    }
+                    Ok(_) => self.clear_store_command(),
                     Err(_) => {
                         dialog.error = Some(self.model.message.clone());
                         self.pool_ui.dialog = Some(dialog);
@@ -561,7 +523,7 @@ impl Desktop {
             }
         } else if cancel || !open {
             self.pool_ui.dialog = None;
-            self.pool_ui.store_mode = false;
+            self.clear_store_command();
         }
     }
 }
@@ -607,14 +569,14 @@ fn paint_tile(
     label: Option<&str>,
     active: bool,
     hovered: bool,
-    armed: bool,
+    storing: bool,
 ) {
     let occupied = label.is_some();
     let (fill, border, width) = match (occupied, hovered) {
         (true, true) => (TILE_HOVER, ACCENT, 1.5_f32),
         (true, false) if active => (TILE_FILL, ACCENT, 1.5),
         (true, false) => (TILE_FILL, TILE_BORDER, 1.0),
-        (false, true) if armed => (TILE_EMPTY_HOVER, ACCENT, 1.5),
+        (false, true) if storing => (TILE_EMPTY_HOVER, ACCENT, 1.5),
         (false, _) => (TILE_EMPTY, TILE_EMPTY_BORDER, 1.0),
     };
     let painter = ui.painter().with_clip_rect(rect);
@@ -724,6 +686,8 @@ mod tests {
         kind: WindowKind,
         screen: Rect,
         pane: Rect,
+        /// Draw the real command prompt above the pool pane.
+        prompt: bool,
     }
 
     impl Pane {
@@ -736,7 +700,15 @@ mod tests {
                 kind,
                 screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0)),
                 pane: Rect::from_min_size(Pos2::new(60.0, 60.0), Vec2::new(520.0, 620.0)),
+                prompt: false,
             }
+        }
+
+        /// Draw the real command prompt above the pool pane, so a test can
+        /// type `Store` through it.
+        fn with_prompt(mut self) -> Self {
+            self.prompt = true;
+            self
         }
 
         /// A pane of any size, on a screen tall or wide enough to hold it.
@@ -751,6 +723,7 @@ mod tests {
             let screen = self.screen;
             let pane = self.pane;
             let kind = self.kind;
+            let prompt = self.prompt;
             let ctx = &self.ctx;
             let desktop = &mut self.desktop;
             ctx.run(
@@ -764,6 +737,16 @@ mod tests {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::new())
                         .show(ctx, |ui| {
+                            if prompt {
+                                let prompt_rect =
+                                    Rect::from_min_size(Pos2::ZERO, Vec2::new(520.0, 32.0));
+                                ui.scope_builder(
+                                    egui::UiBuilder::new().max_rect(prompt_rect),
+                                    |ui| {
+                                        desktop.command_prompt(ui);
+                                    },
+                                );
+                            }
                             ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
                                 desktop.pool_window(ui, kind);
                             });
@@ -815,6 +798,11 @@ mod tests {
                 .find(|(text, _)| text == label)
                 .unwrap_or_else(|| panic!("`{label}` is painted: {places:?}"));
             self.click(Pos2::new(at.x + 4.0, at.y + 6.0));
+        }
+
+        /// Put a line in the command line, the way the prompt does.
+        fn command_line(&mut self, line: &str) {
+            self.desktop.model.input = line.to_string();
         }
 
         /// Click the empty tile 1 of the band whose header is `title`: find
@@ -937,11 +925,7 @@ mod tests {
         let app = app_with_wash();
         app.execute("Fixture 1 At ColorAdd_R 40").unwrap();
         let mut pane = Pane::new(app, WindowKind::Presets);
-        pane.click_text("Store");
-        assert!(
-            pane.desktop.pool_ui.store_mode,
-            "the Store button arms Store"
-        );
+        pane.command_line("Store");
 
         pane.click_empty_tile_one("Color");
         let dialog = pane
@@ -972,8 +956,8 @@ mod tests {
             "Please closes the dialog"
         );
         assert!(
-            !pane.desktop.pool_ui.store_mode,
-            "Store disarms after one store"
+            pane.desktop.model.input.is_empty(),
+            "a successful store clears the command line"
         );
         assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
         let snapshot = pane.desktop.app.snapshot();
@@ -1016,19 +1000,13 @@ mod tests {
         app.execute(r#"Store Preset Color 1 "Warm""#).unwrap();
         app.execute("Fixture 1 At ColorAdd_R 20").unwrap();
         let mut pane = Pane::new(app, WindowKind::Presets);
-        let row = pane
-            .desktop
-            .snapshot
-            .listings
-            .pools
-            .iter()
-            .find(|row| row.kind == "Preset" && row.number == 1)
-            .cloned()
-            .expect("the stored preset row");
-        let pool = Pool::Presets {
-            feature: "Color".into(),
-        };
-        pane.desktop.open_store_dialog(pool, 1, Some(row));
+        pane.command_line("Store");
+        let output = pane.frame();
+        let tile = Pane::fills(&output, TILE_FILL)
+            .first()
+            .copied()
+            .expect("the Warm tile is painted");
+        pane.click(tile.center());
         let dialog = pane.desktop.pool_ui.dialog.as_ref().unwrap();
         assert_eq!(dialog.target(), "Preset Color 1");
         assert!(
@@ -1050,8 +1028,8 @@ mod tests {
             "Enter applies and closes the dialog"
         );
         assert!(
-            !pane.desktop.pool_ui.store_mode,
-            "Store disarms after one store"
+            pane.desktop.model.input.is_empty(),
+            "a successful store clears the command line"
         );
         assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
         let snapshot = pane.desktop.app.snapshot();
@@ -1080,7 +1058,7 @@ mod tests {
         // No selection: a filter store with no feature chosen is rejected
         // before any command runs.
         let mut pane = Pane::new(app, WindowKind::Filters);
-        pane.desktop.pool_ui.store_mode = true;
+        pane.command_line("Store");
         pane.click_empty_tile_one("Filters");
         let dialog = pane
             .desktop
@@ -1105,11 +1083,11 @@ mod tests {
             dialog.error
         );
         assert!(
-            pane.desktop.pool_ui.store_mode,
-            "Store stays armed until it succeeds"
+            store_pending(&pane.desktop.model.input),
+            "Store stays in the command line until it succeeds"
         );
 
-        // Escape cancels the dialog and disarms Store.
+        // Escape cancels the dialog and clears Store from the command line.
         let _ = pane.run(vec![Event::Key {
             key: Key::Escape,
             physical_key: None,
@@ -1121,7 +1099,10 @@ mod tests {
             pane.desktop.pool_ui.dialog.is_none(),
             "Escape closes the dialog"
         );
-        assert!(!pane.desktop.pool_ui.store_mode, "Escape disarms Store");
+        assert!(
+            !store_pending(&pane.desktop.model.input),
+            "Escape clears Store from the command line"
+        );
     }
 
     #[test]
@@ -1179,21 +1160,24 @@ mod tests {
     }
 
     #[test]
-    fn the_store_toggle_and_cancel_disarm_store() {
+    fn a_store_in_the_command_line_opens_the_dialog_and_cancel_clears_it() {
         let app = app_with_wash();
         let mut pane = Pane::new(app, WindowKind::Presets);
-        pane.click_text("Store");
+        let output = pane.frame();
         assert!(
-            pane.desktop.pool_ui.store_mode,
-            "the Store button arms Store"
+            !Pane::places(&output)
+                .iter()
+                .any(|(text, _)| text == "Store"),
+            "the pool window has no Store toggle"
         );
-        pane.click_text("Store");
+        // Without Store in the command line an empty tile does nothing.
+        pane.click_empty_tile_one("Color");
         assert!(
-            !pane.desktop.pool_ui.store_mode,
-            "clicking Store again disarms it"
+            pane.desktop.pool_ui.dialog.is_none(),
+            "an empty tile does not open a dialog without Store"
         );
 
-        pane.click_text("Store");
+        pane.command_line("Store");
         pane.click_empty_tile_one("Color");
         assert!(
             pane.desktop.pool_ui.dialog.is_some(),
@@ -1204,7 +1188,10 @@ mod tests {
             pane.desktop.pool_ui.dialog.is_none(),
             "Cancel closes the dialog"
         );
-        assert!(!pane.desktop.pool_ui.store_mode, "Cancel disarms Store");
+        assert!(
+            !store_pending(&pane.desktop.model.input),
+            "Cancel clears Store from the command line"
+        );
         assert!(
             pane.desktop.app.snapshot().listings.pools.is_empty(),
             "nothing was stored"
@@ -1212,17 +1199,74 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_pool_window_clears_store_and_its_dialog() {
+    fn store_typed_in_the_command_prompt_arms_the_tile_click() {
+        let app = app_with_wash();
+        app.execute("Fixture 1 At ColorAdd_R 40").unwrap();
+        let mut pane = Pane::new(app, WindowKind::Presets).with_prompt();
+        // The prompt asks for keyboard focus on its first frame.
+        pane.desktop.focus_command = true;
+        let _ = pane.run(Vec::new());
+        let _ = pane.run(Vec::new());
+        let _ = pane.run(vec![Event::Text("Store".to_string())]);
+        assert_eq!(
+            pane.desktop.model.input, "Store",
+            "the real command prompt holds the typed Store"
+        );
+
+        pane.click_empty_tile_one("Color");
+        let dialog = pane
+            .desktop
+            .pool_ui
+            .dialog
+            .as_ref()
+            .expect("the tile click opens the Store dialog");
+        assert_eq!(dialog.target(), "Preset Color 1");
+        // The open dialog covers the prompt in the app; hide the prompt here
+        // so the dialog's own Please button is the only one painted.
+        pane.prompt = false;
+        let _ = pane.run(Vec::new());
+        let _ = pane.run(vec![Event::Text("Warm".to_string())]);
+        pane.click_text("Please");
+        assert!(pane.desktop.pool_ui.dialog.is_none());
+        assert!(
+            pane.desktop.model.input.is_empty(),
+            "the store clears the command prompt"
+        );
+        assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
+        let snapshot = pane.desktop.app.snapshot();
+        assert!(
+            snapshot
+                .listings
+                .pools
+                .iter()
+                .any(|row| row.kind == "Preset"
+                    && row.detail == "Color"
+                    && row.number == 1
+                    && row.name == "Warm"),
+            "{:?}",
+            snapshot.listings.pools
+        );
+    }
+
+    #[test]
+    fn closing_a_pool_window_clears_its_dialog() {
         let app = app_with_wash();
         let mut pane = Pane::new(app, WindowKind::Presets);
-        pane.click_text("Store");
-        assert!(pane.desktop.pool_ui.store_mode);
+        pane.command_line("Store");
+        pane.click_empty_tile_one("Color");
+        assert!(
+            pane.desktop.pool_ui.dialog.is_some(),
+            "the tile click opens the Store dialog"
+        );
         pane.desktop.pool_ui.close();
         assert!(
-            !pane.desktop.pool_ui.store_mode,
-            "Store ends with its pool window"
+            pane.desktop.pool_ui.dialog.is_none(),
+            "the dialog ends with its pool window"
         );
-        assert!(pane.desktop.pool_ui.dialog.is_none());
+        assert!(
+            store_pending(&pane.desktop.model.input),
+            "the command line keeps Store: the pool window does not own it"
+        );
         assert!(is_pool_window(WindowKind::Pools));
         assert!(is_pool_window(WindowKind::Effects));
         assert!(!is_pool_window(WindowKind::SequenceSheet));
@@ -1302,7 +1346,7 @@ mod tests {
         let app = app_with_wash();
         app.execute("Fixture 1 At ColorAdd_R 30").unwrap();
         let mut pane = Pane::new(app, WindowKind::Groups);
-        pane.click_text("Store");
+        pane.command_line("Store");
         pane.click_empty_tile_one("Groups");
         let dialog = pane
             .desktop
@@ -1331,7 +1375,7 @@ mod tests {
         // A filter with one feature chip chosen.
         let app = app_with_wash();
         let mut pane = Pane::new(app, WindowKind::Filters);
-        pane.click_text("Store");
+        pane.command_line("Store");
         pane.click_empty_tile_one("Filters");
         let dialog = pane
             .desktop
@@ -1375,7 +1419,7 @@ mod tests {
         let app = app_with_wash();
         app.execute("Fixture 1 At ColorAdd_R 40").unwrap();
         let mut pane = Pane::new_sized(app, WindowKind::Pools, Vec2::new(520.0, 1900.0));
-        pane.click_text("Store");
+        pane.command_line("Store");
         pane.click_empty_tile_one("Sequences");
         let dialog = pane
             .desktop

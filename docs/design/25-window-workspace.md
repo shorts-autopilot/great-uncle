@@ -132,12 +132,12 @@ each body offers, so the catalogue is not a claim about a deferred window.
 | **Fixture Sheet** | `Listings.sheet_table` | Read-only: every fixture and every parameter in use |
 | **Sequence Sheet** | `Listings.playback` of `Listings.active_sequence` | Read-only cue table; right-click Name, Trig, Fade, Delay or MIB to edit in the shared input dialog |
 | **Playbacks** | `DeskView.executors` | Nine faders, flash, grand master; right-click a fader or the grand master to type a value in the shared input dialog |
-| **Pools** | `Listings.pools`, `Listings.preset_pools` | One tile band per pool: click a tile to recall it, right-click an object tile to delete it, Store then a tile to save there |
-| **Presets** | pool rows where kind is `Preset`, one band per feature pool | Click a preset tile to apply it to the programmer (`At Preset <Feature> <n>`); Store then a tile stores the programmer's values in that feature pool |
-| **Groups** | pool rows where kind is `Group` | Click a tile to select the group (`Group <n>`); Store then a tile stores the selection as a group |
-| **Worlds** | pool rows where kind is `World` | Click a tile to switch the world on or off; Store then a tile stores the selection as a world |
-| **Filters** | pool rows where kind is `Filter` | Click a tile to switch the filter on or off; Store then a tile stores a filter with the chosen features |
-| **Effects** | pool rows where kind is `Effect` | Click a tile to start or stop the effect; Store then a tile stores an effect with the engine defaults |
+| **Pools** | `Listings.pools`, `Listings.preset_pools` | One tile band per pool: click a tile to recall it, right-click an object tile to delete it; with `Store` in the command line, click a tile to save there |
+| **Presets** | pool rows where kind is `Preset`, one band per feature pool | Click a preset tile to apply it to the programmer (`At Preset <Feature> <n>`); with `Store` in the command line, click a tile to store the programmer's values in that feature pool |
+| **Groups** | pool rows where kind is `Group` | Click a tile to select the group (`Group <n>`); with `Store` in the command line, click a tile to store the selection as a group |
+| **Worlds** | pool rows where kind is `World` | Click a tile to switch the world on or off; with `Store` in the command line, click a tile to store the selection as a world |
+| **Filters** | pool rows where kind is `Filter` | Click a tile to switch the filter on or off; with `Store` in the command line, click a tile to store a filter with the chosen features |
+| **Effects** | pool rows where kind is `Effect` | Click a tile to start or stop the effect; with `Store` in the command line, click a tile to store an effect with the engine defaults |
 | **Timecode Viewer** | `Listings.timecode` | Start, pause, stop, locate, add |
 | **Command Line** | `Model.input`, `Model.message` | Prompt; Enter submits through `Model::submit` |
 | **Command Line History** | `Model.history` | Click a line to recall it into the input |
@@ -219,7 +219,7 @@ while drawing. `window_body` maps each `WindowKind` to one drawing function:
 | Patch | `listings.sheet` and `listings.types`, with the shared address input dialog and the four inverts |
 | Sequence Sheet | `listings.playback` filtered by `listings.active_sequence`: one row per cue with No, Name, Trig, Fade, Delay and MIB, active cue blue, editable cells open the shared input dialog |
 | Playbacks | `desk.executors` as nine faders plus the grand master |
-| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools` and `listings.preset_pools` as tile bands: one per pool, object tiles lighter with their name, empty slots dark; click recalls, right-click confirms a delete, Store then a tile saves |
+| Pools, Presets, Groups, Worlds, Filters, Effects | `listings.pools` and `listings.preset_pools` as tile bands: one per pool, object tiles lighter with their name, empty slots dark; click recalls, right-click confirms a delete, a tile click with `Store` in the command line opens the Store dialog |
 | Timecode Viewer | `listings.timecode`, with `Start`/`Pause`/`Stop`/`Locate`/`Add` |
 | Command Line | the shared prompt, `model.message` and the last echo |
 | Command Line History | `model.history` with the same prompt |
@@ -302,10 +302,14 @@ Filters and Effects.
   pool opens a confirmation dialog (`Delete Preset Color 3`); `Delete` runs the
   existing `Delete` command, and nothing is deleted before the confirmation.
   Sequences have no delete command and no right-click action.
-- Every pool window has a `Store` bar at the top. Its toggle arms Store (one
-  global mode, like the desk's Store key): the button turns orange, the bar
-  says `Store on: click a tile to save there`, and the next left-click on a
-  tile, dark or occupied, opens the **Store** dialog. The dialog names its
+- There is no Store toggle. The command line is the switch: type `Store` in
+  the command line prompt of the Command Line or Command Line History window.
+  `store_pending` in `crates/desktop/src/pools.rs` reports whether the command
+  line carries the `Store` keyword (the whole word, in any letter case), and
+  while it does the status line at the top of every pool window turns orange
+  and says `Store in the command line: click a tile to save there`. The next
+  left-click on a tile,
+  dark or occupied, opens the **Store** dialog. The dialog names its
   command (`Store Preset Color 1`) and says what will be captured: the
   programmer's values of that feature for the selection (presets), the current
   selection (groups and worlds), the engine defaults (effects) or the chosen
@@ -320,24 +324,23 @@ Filters and Effects.
   tile, that the stored effect is replaced with them. `Please` or Enter in the
   name field runs the pool's `Store` command through `Model::run` and closes
   the dialog; a new or renamed tile then shows its name, and a new sequence
-  tile appears with its cue count. A failed command keeps the dialog open with
-  the error message, and Store stays armed until it succeeds, is toggled off,
-  or Escape closes the dialog. Escape, Cancel or a successful store disarms
-  Store.
+  tile appears with its cue count. A successful store clears the command line.
+  A failed command keeps the dialog open with the error message and keeps
+  Store in the command line. Escape or Cancel closes the dialog and clears
+  Store from the command line.
 - The pool dialog shares the input dialog's modal scaffold in `gui.rs`
   (`modal_backdrop`, `modal_pos`, `enter_in_dialog`): the dim click-blocking
   backdrop, the centred on-screen position and the rule that Enter applies
-  only while the keyboard focus is inside the dialog. Both Store arming and
-  the open dialog live in one `PoolUi` struct, so Escape, Cancel and closing a
-  pool window (`×`) clear them together; closing any pool window while Store
-  is armed disarms it, so Store never stays on with nothing on screen to show
-  it.
+  only while the keyboard focus is inside the dialog. The open dialog lives in
+  one `PoolUi` struct, so Escape and closing a pool window (`×`) clear it; the
+  command line itself stays with the desk, so closing a pool window leaves
+  `Store` there.
 - Recall dispatch lives on `Pool::recall_command` next to the enum (not on
   strings or in `model.rs`), and the desk order of the preset pools is checked
   against the Encoder Bar tabs by a unit test.
-- With Store off, the bar shows the last command message, so a recall or a
-  rejected command reads in the window itself (red when it failed) as well as
-  in the Command Line History.
+- With no `Store` in the command line, the bar shows the last command message,
+  so a recall or a rejected command reads in the window itself (red when it
+  failed) as well as in the Command Line History.
 
 ### The Patch window
 
@@ -480,9 +483,10 @@ the input when the rebuild reaches it; there is no second execution path.
 12. Reworked the pool windows into the data-pool grid: one band of square tiles
     per pool (preset feature pools in desk order, then the live data pools),
     object tiles named and lighter, empty slots dark and blank, click to recall
-    and right-click to confirm a delete; added the global Store toggle, its
-    name dialog for every storable pool with filter feature chips, and
-    `Listings.preset_pools` for the feature pools the fixture types declare.
+    and right-click to confirm a delete; with `Store` in the command line a
+    tile click opens the Store name dialog for every storable pool with filter
+    feature chips, and `Listings.preset_pools` names the feature pools the
+    fixture types declare.
 
 ## Tests
 
@@ -528,18 +532,19 @@ the input when the rebuild reaches it; there is no second execution path.
 - **Data pool grids** — headless model tests cover band order and captions,
   tile-column and band-row geometry (always a dark row to store into), tile
   labels, store and delete commands with quoting for every pool, filter
-  feature choices, tooltips and store notes. Headless egui tests paint the
-  Presets window (one lighter named tile per stored preset in a 62-point
-  square, dark empty slots beside it), click an object tile to apply the
-  preset to the programmer, Store then an empty tile, type a name, press
-  Please and check the preset appears with the stored value, store over an
-  occupied tile with Enter, reject a filter store without features and close
-  it with Escape, and right-click an occupied tile to delete it only after
-  confirming. Further headless egui tests click a Group tile (selection
-  changes), and World, Filter, Effect and Sequence tiles (each switches on,
-  off or active), store a Group and a Filter with a chosen feature chip, store
-  cue 1 on an empty sequence tile, toggle Store off, cancel the dialog, and
-  check that closing a pool window clears Store and its dialog.
+  feature choices, the `Store` keyword in the command line, tooltips and store
+  notes. Headless egui tests paint the Presets window (one lighter named tile
+  per stored preset in a 62-point square, dark empty slots beside it), click an
+  object tile to apply the preset to the programmer, put `Store` in the command
+  line, click an empty tile, type a name, press Please and check the preset
+  appears with the stored value, update an occupied tile with Enter, reject a
+  filter store without features and close it with Escape, and right-click an
+  occupied tile to delete it only after confirming. Further headless egui tests
+  click a Group tile (selection changes), and World, Filter, Effect and
+  Sequence tiles (each switches on, off or active), store a Group and a Filter
+  with a chosen feature chip, store cue 1 on an empty sequence tile, check the
+  pool window paints no Store toggle, cancel the dialog, and check that closing
+  a pool window clears its dialog.
 - **Not tested here** — the window has no display in this environment. The
   workspace model, catalogue and command mapping are headless-tested; the
   canvas, first-frame layout, drag feel and resize feel still need a real

@@ -1043,7 +1043,7 @@ impl Desktop {
     /// through `Model::submit`, so its echo and history match the terminal's.
     /// In a narrow tile the prefix is dropped and the button shrinks so the
     /// input and Please still fit side by side.
-    fn command_prompt(&mut self, ui: &mut Ui) {
+    pub(super) fn command_prompt(&mut self, ui: &mut Ui) {
         let mut submit = false;
         let compact = ui.available_width() < 240.0;
         ui.horizontal(|ui| {

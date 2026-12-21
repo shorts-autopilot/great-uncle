@@ -701,17 +701,19 @@ selects, a world or filter switches on or off, an effect starts or stops, a
 sequence becomes the active sequence), and right-clicking an occupied tile
 asks before running its `Delete` command.
 
-Each pool window has a `Store` toggle. With Store on, the next tile click opens
-a dialog that asks for the object's name (prefilled on an occupied tile):
-`Please` or Enter runs the pool's `Store` command — `Store Preset <Feature>
-<n> …` for a preset pool, `Store Group`, `Store World`, `Store Effect` with
-the engine defaults, `Store Filter` with the feature pools the fixture types
-declare as chips, or `Store Cue 1 "<name>" Sequence <n>` from a sequence tile
-(the field is `Cue 1 name`, so a new sequence appears with cue 1) — and the
-new or updated tile then shows the stored name. A failed command keeps the
-dialog open with its error; Escape, Cancel, a successful store or closing a
-pool window disarms Store. Both dialogs share one modal scaffold (backdrop,
-centred position, focus-checked Enter), recall dispatch sits on the `Pool`
+There is no Store toggle: the command line is the switch. With `Store` in the
+command line, the next tile click opens a dialog that asks for the object's
+name (prefilled on an occupied tile): `Please` or Enter runs the pool's
+`Store` command — `Store Preset <Feature> <n> …` for a preset pool, `Store
+Group`, `Store World`, `Store Effect` with the engine defaults, `Store Filter`
+with the feature pools the fixture types declare as chips, or `Store Cue 1
+"<name>" Sequence <n>` from a sequence tile (the field is `Cue 1 name`, so a
+new sequence appears with cue 1) — and the new or updated tile then shows the
+stored name. A failed command keeps the dialog open with its error and keeps
+Store in the command line; a successful store clears the command line, and
+Escape or Cancel closes the dialog and clears Store. Both dialogs share one
+modal scaffold (backdrop, centred position, focus-checked Enter), recall
+dispatch sits on the `Pool`
 enum, and the engine's `Listings` gains `preset_pools`, the feature
 pools the loaded fixture types can fill; the desktop adds stored-preset pools
 and orders the bands. Show and desk formats are unchanged. The tile grid is

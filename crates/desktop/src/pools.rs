@@ -4,9 +4,10 @@
 //! lighter tile that shows the object's name; a slot without an object is a
 //! dark, blank tile. Clicking an object tile recalls it: a preset goes to the
 //! programmer, a group is selected, a world or filter switches on or off, an
-//! effect starts or stops and a sequence becomes the active sequence. `Store`
-//! then a tile saves the programmer or the selection into that slot, and a
-//! dialog asks for the object's name first.
+//! effect starts or stops and a sequence becomes the active sequence. When the
+//! command line has `Store` in it, a click on any tile saves the programmer or
+//! the selection into that slot, and a dialog asks for the object's name
+//! first.
 //!
 //! This module is headless: it holds the pool descriptions, the band geometry
 //! and the commands a tile click or a store dialog produces, so all of it can
@@ -31,6 +32,14 @@ pub const POOL_GAP: f32 = 4.0;
 pub const POOL_BAND_GAP: f32 = 6.0;
 /// Width of the band header block left of the tile grid.
 pub const POOL_HEADER_WIDTH: f32 = 92.0;
+
+/// Whether the command line carries the `Store` keyword, so a click on a pool
+/// tile stores into that slot instead of recalling it. The whole word counts
+/// wherever it sits in the line, in any letter case.
+pub fn store_pending(line: &str) -> bool {
+    line.split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("store"))
+}
 
 /// One numbered data pool.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -347,7 +356,7 @@ pub fn tile_tooltip(
     row: Option<&PoolRow>,
     number: u16,
     active: bool,
-    store_armed: bool,
+    storing: bool,
 ) -> String {
     let mut lines = Vec::new();
     match row {
@@ -359,7 +368,7 @@ pub fn tile_tooltip(
                     lines.push(detail.to_string());
                 }
             }
-            if store_armed {
+            if storing {
                 if matches!(pool, Pool::Sequences) {
                     lines.push("Click to store cue 1 in this sequence".to_string());
                 } else {
@@ -375,14 +384,17 @@ pub fn tile_tooltip(
                 _ => format!("{} {number}", pool.row_kind()),
             };
             lines.push(format!("{base} · empty"));
-            if store_armed {
+            if storing {
                 if matches!(pool, Pool::Sequences) {
                     lines.push("Click to store cue 1 here".to_string());
                 } else {
                     lines.push("Click to store here".to_string());
                 }
             } else {
-                lines.push("Empty slot · Store, then click to fill it".to_string());
+                lines.push(
+                    "Empty slot · type Store in the command line, then click to fill it"
+                        .to_string(),
+                );
             }
         }
     }
@@ -662,18 +674,33 @@ mod tests {
     }
 
     #[test]
+    fn the_store_keyword_on_the_command_line_arms_a_tile_click() {
+        assert!(store_pending("Store"));
+        assert!(store_pending("store"));
+        assert!(store_pending("Store Preset Color 1"));
+        assert!(store_pending("Fixture 1 At 50 Store"));
+        assert!(!store_pending(""));
+        assert!(!store_pending("Fixture 1 At 50"));
+        assert!(
+            !store_pending("Storage 1"),
+            "only the whole Store word counts"
+        );
+        assert!(!store_pending("Restore"));
+    }
+
+    #[test]
     fn tooltips_and_notes_say_what_a_click_or_store_will_do() {
         let warm = row("Preset", 3, "Warm", "Color");
         let idle = tile_tooltip(&color(), Some(&warm), 3, false, false);
         assert!(idle.contains("Preset Color 3 \"Warm\""), "{idle}");
         assert!(!idle.contains("\nColor"), "the pool name is not repeated");
         assert!(idle.contains("apply this preset to the programmer"));
-        let armed = tile_tooltip(&color(), Some(&warm), 3, false, true);
-        assert!(armed.contains("Click to update this object"), "{armed}");
+        let storing = tile_tooltip(&color(), Some(&warm), 3, false, true);
+        assert!(storing.contains("Click to update this object"), "{storing}");
 
         let empty = tile_tooltip(&color(), None, 7, false, false);
         assert!(empty.contains("Preset Color 7 · empty"), "{empty}");
-        assert!(empty.contains("Store, then click"), "{empty}");
+        assert!(empty.contains("type Store in the command line"), "{empty}");
         let storing = tile_tooltip(&color(), None, 7, false, true);
         assert!(storing.contains("Click to store here"), "{storing}");
         let sequence = tile_tooltip(&Pool::Sequences, None, 2, false, true);

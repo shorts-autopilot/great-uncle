@@ -16,16 +16,19 @@ All notable changes to OpenLight are recorded here. The format follows
   recalls it (a preset applies to the programmer, a group selects, a world or
   filter switches on or off, an effect starts or stops, a sequence becomes the
   active sequence); right-clicking an occupied tile asks before running its
-  `Delete` command. Each pool window has a `Store` toggle: with Store on, the
-  next tile click opens a dialog that asks for the object's name (prefilled on
-  an occupied tile) and `Please` or Enter runs the pool's `Store` command —
-  preset (`Store Preset <Feature> <n>`), group, world, effect or filter (with
-  feature chips for the pools the fixture types declare), or a sequence
-  (`Store Cue 1 "<name>" Sequence <n>`, which stores cue 1 of a new sequence) —
-  so a new preset appears on its tile with the programmer's values. A failed
-  store keeps the dialog open with its error; Escape, Cancel, a successful
-  store or closing a pool window disarms Store. `Listings` gains
-  `preset_pools`. Show and desk formats are unchanged.
+  `Delete` command. With `Store` in the command line (the Store keyword
+  anywhere in the line, as the desk's Store key leaves it), a click on any
+  tile, dark or occupied, opens a dialog that asks for the object's name
+  (prefilled on an occupied tile) and `Please` or Enter runs the pool's
+  `Store` command — preset (`Store Preset <Feature> <n>`), group, world,
+  effect or filter (with feature chips for the pools the fixture types
+  declare), or a sequence (`Store Cue 1 "<name>" Sequence <n>`, which stores
+  cue 1 of a new sequence) — so a new preset appears on its tile with the
+  programmer's values. A failed store keeps the dialog open with its error and
+  keeps Store in the command line; a successful store clears the command line,
+  and Escape or Cancel closes the dialog and clears Store. Closing a pool
+  window closes its dialog. `Listings` gains `preset_pools`. Show and desk
+  formats are unchanged.
 - **Desk input dialog on every right-click editable value, two-step Clear and Go wrap.**
   The shared input dialog now follows the desk input interface: an
   `[Absolute] Edit '…' […]` header, value preview, numeric keypad with the
