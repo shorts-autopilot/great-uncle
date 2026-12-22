@@ -38,11 +38,12 @@ const SCROLL_POINTS_PER_STEP: f32 = 50.0;
 /// Pixels of drag that turn one wheel step.
 const DRAG_POINTS_PER_STEP: f32 = 18.0;
 
-/// Active tab and gesture state for one Encoder Bar window. Session-only, like
-/// a 3D Viewer camera: closing the window discards it.
+/// Gesture state for one Encoder Bar window. The selected tab is desk state
+/// shared with the Dynamic preset pool; this holds only the wheel gesture
+/// state. Session-only, like a 3D Viewer camera: closing the window discards
+/// it.
 #[derive(Debug, Default)]
 pub(super) struct EncoderBarState {
-    tab: EncoderTab,
     drag: Option<EncoderDrag>,
     scroll: EncoderScroll,
 }
@@ -228,8 +229,10 @@ impl Desktop {
         let mut pending_command: Option<String> = None;
         let mut open_input: Option<(EncoderParameter, &'static str)> = None;
 
+        let mut new_tab = None;
         {
             let state = self.encoders.entry(id).or_default();
+            let mut tab = self.encoder_tab;
 
             let mut hovered_tab = None;
             let mut clicked_tab = None;
@@ -251,14 +254,14 @@ impl Desktop {
                 }
                 let _ = response.on_hover_cursor(CursorIcon::PointingHand);
             }
-            if let Some(tab) = clicked_tab {
-                if state.tab != tab {
-                    state.tab = tab;
+            if let Some(clicked) = clicked_tab {
+                if tab != clicked {
+                    tab = clicked;
+                    new_tab = Some(clicked);
                     state.reset_wheel();
                 }
             }
 
-            let tab = state.tab;
             let slots = encoder_slots(
                 &self.snapshot.listings.sheet_table,
                 &self.snapshot.desk.selection,
@@ -413,6 +416,9 @@ impl Desktop {
             );
         }
 
+        if let Some(tab) = new_tab {
+            self.encoder_tab = tab;
+        }
         if let Some(command) = pending_command {
             let _ = self.model.run(&self.app, &command);
         }
@@ -759,7 +765,7 @@ mod tests {
                     "boxes must share one width"
                 );
             }
-            assert_eq!(EncoderBarState::default().tab, EncoderTab::Dimmer);
+            assert_eq!(EncoderTab::default(), EncoderTab::Dimmer);
         }
     }
 
@@ -842,8 +848,11 @@ mod tests {
         run(vec![Event::PointerMoved(position)], &mut desktop);
         run(vec![button(position, true)], &mut desktop);
         run(vec![button(position, false)], &mut desktop);
-        let state = desktop.encoders.get(&id).expect("the pane keeps its state");
-        assert_eq!(state.tab, EncoderTab::Position);
+        assert_eq!(
+            desktop.encoder_tab,
+            EncoderTab::Position,
+            "the tab click selects Position for the desk"
+        );
 
         // Hover the Pan box and scroll one notch up; the engine must receive
         // the existing At command and the next snapshot must show 51% (5.4°).

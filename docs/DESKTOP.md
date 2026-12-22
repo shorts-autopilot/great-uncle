@@ -25,7 +25,7 @@ dragged by its title bar and resized on the grid, never overlapping. Each
 window also carries a thin outline on the grid cells it claims and a faint
 body fill, so its footprint is visible on the dark canvas. Layout is session
 state: it starts blank on every launch and is not saved into the show or desk.
-The 19 window kinds, their default and minimum sizes, their tab
+The 28 window kinds, their default and minimum sizes, their tab
 groups and the placement rules are all still in `workspace.rs`, headless and
 tested, so the add flow has a model to call rather than one to invent. Most
 windows shrink to 2 × 2 cells, the Command Line, Running Playbacks and Status
@@ -124,33 +124,42 @@ fixture. Cue fields, faders and addresses have no preset pool, so the list
 shows "No presets apply to this value." A rejected value keeps the dialog open
 with its error.
 
-Every pool window is a grid of square tiles, one band per pool. The Presets
-window stacks the preset feature pools in desk order (Dimmer, Position, Gobo,
-Color, Beam, Focus, Control, Shapers, then any other pool the show or a stored
-preset uses); Groups, Worlds, Filters and Effects show their own pool; the
-Pools window stacks all of them — the preset pools first, then Sequences,
-Groups, Worlds, Filters and Effects. A band has a coloured header block (teal
-for a preset pool, blue-grey for a data pool) with `Preset 4` or `Data Pool`
-above the pool name, and 62-point square slots to the right. A slot that holds
-an object is a lighter tile with the object's name; a slot without an object
-is dark and blank apart from its slot number. Each band always shows one full
-empty row beyond its last stored object (two rows for an empty pool), so there
-is always a dark tile to store into. Clicking an object tile recalls it: a
-preset runs `At Preset <Feature> <n>` on the selection, a group `Group <n>`, a
-world or filter toggles `World <n>`/`World All` or `Filter <n>`/`Filter All`,
-an effect toggles `Effect <n> On`/`Off`, and a sequence runs `Sequence <n>
-Select`. An active object has an accent border. Right-clicking an occupied
-tile asks before running the matching `Delete` command; sequences have no
-delete command.
+Every preset window shows one type, and the Add Window picker has a **Presets**
+tab for them: **Dimmer**, **Position**, **Gobo**, **Color**, **Beam**, **Focus**,
+**Control**, **Shapers**, **Presets** and **Dynamic**. Each feature window shows
+only its own feature pool; **Dynamic** shows the pool of the tab selected in
+the Encoder Bar (the selected tab is desk state shared by every Encoder Bar
+window, and the Dynamic title bar names the pool it follows). Every pool tile
+fills one cell of the workspace background grid (a thin 2-point seam between
+tiles) and sits on a fixed 12-column grid that the window clips. Resizing a
+pool window keeps every tile in place and just shows more of the grid; both
+scrollbars reach any hidden tile. A one-type preset window is a bare grid of
+tiles with no band header and no programmer text line. The **Presets** window
+stacks every preset feature pool in desk order (Dimmer, Position, Gobo, Color,
+Beam, Focus, Control, Shapers, then any other pool the show or a stored preset
+uses) as bands; Groups, Worlds, Filters and Effects show their own pool as one
+band; the Pools window stacks all of them — the preset pools first, then
+Sequences, Groups, Worlds, Filters and Effects. A band has a coloured header
+block (teal for a preset pool, blue-grey for a data pool) with `Preset 4` or
+`Data Pool` above the pool name, and tiles on the same fixed grid to the
+right. No pool window shows a programmer message line. Every grid always
+shows one full empty row beyond its last stored object (two rows for an empty
+pool), so there is always a dark tile to store into. A slot that holds an object is a
+lighter tile with the object's name; a slot without an object is dark and
+blank apart from its slot number. Clicking an object tile recalls it: a preset
+runs `At Preset <Feature> <n>` on the selection, a group `Group <n>`, a world
+or filter toggles `World <n>`/`World All` or `Filter <n>`/`Filter All`, an
+effect toggles `Effect <n> On`/`Off`, and a sequence runs `Sequence <n>
+Select`. An active object has an accent border. Right-clicking an occupied tile
+asks before running the matching `Delete` command; sequences have no delete
+command.
 
 There is no Store button. The command line is the switch: type `Store` in the
 command line prompt of the Command Line or Command Line History window. When
-the line has `Store` in it (the whole word, in any letter case), the status
-line at the top of every pool window turns orange and says `Store in the
-command line: click a tile to save there`, and the next tile click, dark or
-occupied, opens a dialog that names its command (`Store Preset Color 1`) and
-asks for the object's name, prefilled
-with the stored name when the slot already holds an object. `Please` or Enter
+the line has `Store` in it (the whole word, in any letter case), the next tile
+click, dark or occupied, opens a dialog that names its command (`Store Preset
+Color 1`) and asks for the object's name, prefilled with the stored name when
+the slot already holds an object. `Please` or Enter
 runs the pool's `Store` command through the model — `Store Preset <Feature>
 <n>`, `Store Group <n>`, `Store World <n>`, `Store Effect <n>` (engine
 defaults; the dialog says an occupied tile is replaced with them) or `Store
@@ -162,8 +171,9 @@ with one cue, and an occupied sequence tile merges the programmer into its cue
 rejected command keeps the dialog open with its error and keeps Store in the
 command line; a successful store clears the command line, and Escape or Cancel
 closes the dialog and clears Store from the command line. Closing a pool
-window closes its dialog. With no Store in the command line the bar shows the
-last command message. Bare `Go`, `Go-` and `Go Cue <n>` play the active sequence;
+window closes its dialog. A preset store captures only that feature pool's
+values and ignores every other attribute in the programmer. Bare `Go`, `Go-`
+and `Go Cue <n>` play the active sequence;
 an explicit sequence or executor still wins. `Go` on the last cue of a sequence wraps back to its first cue.
 Bare `Clear` drops the selection first and keeps the programmer values; a
 second `Clear` with nothing selected clears the whole programmer, so playback
@@ -173,8 +183,9 @@ The Encoder Bar is another normal tile: a landscape rectangle by default (8 × 3
 cells) that can be resized down to 4 × 2, dragged and closed like any window.
 Every frame it recomputes its layout from the pane rectangle, so the eight
 feature tabs (Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers) and
-the four display boxes fill the tile at any size. The active tab belongs to that
-window and defaults to Dimmer. It lists the matching feature pool's parameters
+the four display boxes fill the tile at any size. The selected tab is desk state
+shared by every Encoder Bar window and the Dynamic preset pool, and defaults to
+Dimmer. It lists the matching feature pool's parameters
 for the current selection, with columns in Fixture Sheet desk order and
 fixtures in selection order, showing a parameter only when every selected
 fixture has it; unused boxes are greyed out.
@@ -231,12 +242,15 @@ The window is behind the non-default `gui` feature. `cargo test --workspace`
 and the MSRV job build and test the model without eframe, a display or a GL
 driver; release packaging enables the feature.
 
-The picker's five tabs and tiles are in the window, but a tile shows only the
-window name; choosing one places that window at the clicked cell. Every one of
-the 19 kinds renders its pane: 3D Viewer, Encoder Bar, Fixture Sheet, Sequence
-Sheet, Playbacks, Pools, Presets, Groups, Worlds, Filters, Effects, Timecode
-Viewer, Command Line, Command Line History, DMX Sheet, Masters, Running
-Playbacks, Patch and Status.
+The picker's six tabs (Common, Pools, Presets, Playback, Tools, All) and tiles
+are in the window, but a tile shows only the window name; choosing one places
+that window at the clicked cell. The Presets tab holds one window for each
+feature pool (Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers)
+plus Presets and Dynamic. Every one of the 28 kinds renders its pane: 3D
+Viewer, Beam, Color, Command Line, Command Line History, Control, Dimmer, DMX
+Sheet, Dynamic, Effects, Encoder Bar, Filters, Fixture Sheet, Focus, Gobo,
+Groups, Masters, Patch, Playbacks, Pools, Position, Presets, Running Playbacks,
+Sequence Sheet, Shapers, Status, Timecode Viewer and Worlds.
 The full
 catalogue — present and deferred — is recorded in
 [`design/25-window-workspace.md`](design/25-window-workspace.md) with the

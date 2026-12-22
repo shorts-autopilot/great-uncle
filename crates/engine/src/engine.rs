@@ -10365,6 +10365,38 @@ mod tests {
     }
 
     #[test]
+    fn storing_a_value_preset_ignores_the_other_pools_in_the_programmer() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At Dimmer 40").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R Full").unwrap();
+        engine.execute(r#"Store Preset Color 1 "Red""#).unwrap();
+        let preset = engine.show.preset("color", 1).unwrap();
+        let stored = &preset.values["OpenLight Demo Wash"];
+        assert_eq!(stored.get("ColorAdd_R"), Some(&1.0));
+        assert!(
+            !stored.contains_key("Dimmer"),
+            "a Color preset stores only Color values: {stored:?}"
+        );
+
+        // Applying the Color preset changes only the colour; the programmer
+        // keeps its Dimmer value.
+        engine.execute("Fixture 1 At Dimmer 40").unwrap();
+        engine.execute("At Preset Color 1").unwrap();
+        assert!((engine.desk.programmer.get(1, "Dimmer").unwrap() - 0.4).abs() < 1e-9);
+        assert_eq!(engine.desk.programmer.get(1, "ColorAdd_R"), Some(1.0));
+
+        // A Dimmer preset stores only Dimmer.
+        engine.execute(r#"Store Preset Dimmer 1 "Low""#).unwrap();
+        let dimmer = engine.show.preset("dimmer", 1).unwrap();
+        let stored = &dimmer.values["OpenLight Demo Wash"];
+        assert!(stored.contains_key("Dimmer"));
+        assert!(
+            !stored.contains_key("ColorAdd_R"),
+            "a Dimmer preset stores only Dimmer values: {stored:?}"
+        );
+    }
+
+    #[test]
     fn preset_commands_report_missing_objects() {
         let mut engine = engine();
         let error = engine.execute("At Preset Color 9").unwrap_err();

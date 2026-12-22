@@ -570,12 +570,14 @@ formats are unchanged. The hardware and display proof remains the release gate.
 
 The desktop window no longer opens as a fixed five-pane viewer. It starts on a
 blank **Screen 1** with a 12 × 8 snap grid: dark screen, dotted cell-edge grid
-lines and the empty-state text. The workspace model keeps the 18 window kinds —
-3D Viewer, Fixture Sheet, Sequence Sheet, Playbacks, Pools, Presets, Groups,
-Worlds, Filters, Effects, Timecode Viewer, Command Line, Command Line History,
-DMX Sheet, Masters, Running Playbacks, Patch and Status — with their default
-sizes, minimum sizes and tab grouping, and it keeps placement, non-overlap,
-move, resize and close. That model is headless and unit-tested.
+lines and the empty-state text. The workspace model keeps the 28 window kinds —
+3D Viewer, Beam, Color, Command Line, Command Line History, Control, Dimmer,
+DMX Sheet, Dynamic, Effects, Encoder Bar, Filters, Fixture Sheet, Focus, Gobo,
+Groups, Masters, Patch, Playbacks, Pools, Position, Presets, Running Playbacks,
+Sequence Sheet, Shapers, Status, Timecode Viewer and Worlds — with their
+default sizes, minimum sizes and tab grouping (Common, Pools, Presets,
+Playback, Tools, All), and it keeps placement, non-overlap, move, resize and
+close. That model is headless and unit-tested.
 
 The window's chrome is still deliberately gone: the top bar, left control rail
 and global command line were removed so the UI can be rebuilt one piece at a
@@ -688,17 +690,28 @@ required; headless pixel tests, not a viewed window, verify the image here.
 
 ## Pool tiles and Store
 
-The Pools, Presets, Groups, Worlds, Filters and Effects windows are grids of
-square tiles, one band per pool: the preset feature pools sit in desk order
-(Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers), and the Pools
-window stacks every pool — presets first, then Sequences, Groups, Worlds,
-Filters and Effects. A slot that holds an object is a lighter tile with the
-object's name; an empty slot is dark and blank apart from its small slot
-number. Each band keeps a full empty row beyond its last stored object, and at
-least two rows for an empty pool. Clicking an object tile runs its recall
-command through the model (a preset applies to the programmer, a group
-selects, a world or filter switches on or off, an effect starts or stops, a
-sequence becomes the active sequence), and right-clicking an occupied tile
+The Add Window picker has a **Presets** tab with one window per preset type —
+Dimmer, Position, Gobo, Color, Beam, Focus, Control and Shapers — plus
+**Presets** (every preset pool stacked as bands) and **Dynamic** (the pool of
+the Encoder Bar tab selected now; the selected tab is desk state shared by
+every Encoder Bar window). Every pool tile fills one cell of the 12 × 8
+workspace background grid (a thin 2-point seam between tiles) and sits on a
+fixed 12-column grid that the window clips, so resizing any pool window keeps
+every tile in place and just shows more of the grid. A one-type preset window
+is a bare grid with no band header and no programmer message line. Each grid
+keeps a full empty row beyond its last stored preset and at least two rows for
+an empty pool. A slot that holds an object is a lighter tile with the object's
+name; an empty slot is dark and blank apart from its small slot number.
+
+The Pools, Presets, Groups, Worlds, Filters and Effects windows stack bands,
+one band per pool, with a header block left of each grid and the same
+grid-aligned tiles: the Presets window stacks every preset feature pool
+(Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, then other
+pools), and the Pools window stacks presets first, then Sequences, Groups,
+Worlds, Filters and Effects. Clicking an object tile runs
+its recall command through the model (a preset applies to the programmer, a
+group selects, a world or filter switches on or off, an effect starts or stops,
+a sequence becomes the active sequence), and right-clicking an occupied tile
 asks before running its `Delete` command.
 
 There is no Store toggle: the command line is the switch. With `Store` in the
@@ -709,15 +722,16 @@ Group`, `Store World`, `Store Effect` with the engine defaults, `Store Filter`
 with the feature pools the fixture types declare as chips, or `Store Cue 1
 "<name>" Sequence <n>` from a sequence tile (the field is `Cue 1 name`, so a
 new sequence appears with cue 1) — and the new or updated tile then shows the
-stored name. A failed command keeps the dialog open with its error and keeps
-Store in the command line; a successful store clears the command line, and
-Escape or Cancel closes the dialog and clears Store. Both dialogs share one
-modal scaffold (backdrop, centred position, focus-checked Enter), recall
-dispatch sits on the `Pool`
-enum, and the engine's `Listings` gains `preset_pools`, the feature
-pools the loaded fixture types can fill; the desktop adds stored-preset pools
-and orders the bands. Show and desk formats are unchanged. The tile grid is
-headless and tested, and headless egui tests click real tiles and dialog
+stored name. A preset store captures only the values of its own feature pool
+and ignores every other attribute in the programmer (covered by an engine
+test). A failed command keeps the dialog open with its error and keeps Store
+in the command line; a successful store clears the command line, and Escape or
+Cancel closes the dialog and clears Store. Both dialogs share one modal
+scaffold (backdrop, centred position, focus-checked Enter), recall dispatch
+sits on the `Pool` enum, and the engine's `Listings` gains `preset_pools`, the
+feature pools the loaded fixture types can fill; the desktop adds stored-preset
+pools and orders the bands. Show and desk formats are unchanged. The tile grid
+is headless and tested, and headless egui tests click real tiles and dialog
 buttons; the window has still not been viewed on a real display here.
 
 ## Presets and update clarity

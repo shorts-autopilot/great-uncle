@@ -17,11 +17,13 @@ mod picker;
 mod pools;
 mod view3d;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use openlight_app::{App, Snapshot};
+use openlight_desktop::encoder::EncoderTab;
 use openlight_desktop::view3d::Camera;
 use openlight_desktop::workspace::{
     GridRect, Window, WindowId, WindowKind, WindowTab, COLUMNS, ROWS,
@@ -166,6 +168,9 @@ struct Desktop {
     /// Active tab and wheel gesture state per open Encoder Bar. Session state,
     /// like the cameras: never saved and never sent to the engine.
     encoders: BTreeMap<WindowId, EncoderBarState>,
+    /// The Encoder Bar tab every bar shows and the Dynamic preset pool follows.
+    /// Session state; starts on Dimmer.
+    encoder_tab: EncoderTab,
     /// Focus a command prompt on the next frame.
     focus_command: bool,
     show_add_picker: bool,
@@ -214,6 +219,7 @@ impl Desktop {
             cameras: BTreeMap::new(),
             viewer_renders: BTreeMap::new(),
             encoders: BTreeMap::new(),
+            encoder_tab: EncoderTab::default(),
             focus_command: false,
             show_add_picker: false,
             picker_pos: Pos2::ZERO,
@@ -337,7 +343,17 @@ impl Desktop {
         self.add_picker(ctx);
     }
 
+    /// The title bar text of a window. The Dynamic preset pool names the
+    /// Encoder Bar tab it follows.
+    fn window_title(&self, kind: WindowKind) -> Cow<'static, str> {
+        match kind {
+            WindowKind::Dynamic => Cow::Owned(format!("Dynamic · {}", self.encoder_tab.title())),
+            _ => Cow::Borrowed(kind.title()),
+        }
+    }
+
     fn draw_window(&mut self, ui: &mut Ui, window: &Window, screen: Rect, cell: Vec2) {
+        let title = self.window_title(window.kind);
         let footprint = Rect::from_min_size(
             screen.min
                 + Vec2::new(
@@ -397,7 +413,7 @@ impl Desktop {
                     ui.add_sized(
                         [title_width, 18.0],
                         egui::Label::new(
-                            RichText::new(window.kind.title())
+                            RichText::new(title.as_ref())
                                 .strong()
                                 .color(Color32::from_rgb(222, 226, 233)),
                         )

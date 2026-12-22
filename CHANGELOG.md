@@ -8,6 +8,21 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
+- **One-type preset windows, Dynamic pool and grid-aligned pool tiles.** The
+  Add Window picker gains a **Presets** tab holding Dimmer, Position, Gobo,
+  Color, Beam, Focus, Control, Shapers, Presets and Dynamic. Each feature
+  window shows only its own preset pool as a bare grid of tiles whose pitch
+  matches the 12 × 8 workspace background grid (one tile per cell, a thin
+  two-point seam, fixed 12 columns); resizing keeps every tile in place and
+  reveals more of the grid, and the old programmer message line is gone from
+  every pool window. **Dynamic** follows the selected Encoder Bar tab, which is
+  now desk state shared by every Encoder Bar window, and its title bar names
+  the pool it shows. The **Presets** window keeps every preset pool stacked as
+  bands on the same grid tiles, and Pools, Groups, Worlds, Filters and Effects
+  keep their bands with the same clip-not-reflow grid and no programmer
+  message line. Storing into a specific value preset already captures only that pool's
+  values; an engine test now proves other pools in the programmer are ignored.
+  Show and desk formats are unchanged.
 - **Data pools as tile grids with Store.** The Pools, Presets, Groups, Worlds,
   Filters and Effects windows are now grids of square tiles, one band per pool:
   a slot that holds an object is a lighter tile with the object's name, and an

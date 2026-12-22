@@ -53,45 +53,63 @@ impl GridRect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WindowKind {
     ThreeD,
+    Beam,
+    Color,
+    CommandLine,
+    CommandLineHistory,
+    Control,
+    Dimmer,
+    DmxSheet,
+    Dynamic,
+    Effects,
     EncoderBar,
+    Filters,
     FixtureSheet,
-    SequenceSheet,
+    Focus,
+    Gobo,
+    Groups,
+    Masters,
+    Patch,
     Playbacks,
     Pools,
+    Position,
     Presets,
-    Groups,
-    Worlds,
-    Filters,
-    Effects,
-    Timecode,
-    CommandLineHistory,
-    CommandLine,
-    DmxSheet,
-    Masters,
     RunningPlaybacks,
-    Patch,
+    SequenceSheet,
+    Shapers,
     Status,
+    Timecode,
+    Worlds,
 }
 
 impl WindowKind {
     /// Alphabetical, like the manual's All tab.
-    pub const ALL: [WindowKind; 19] = [
+    pub const ALL: [WindowKind; 28] = [
         WindowKind::ThreeD,
+        WindowKind::Beam,
+        WindowKind::Color,
         WindowKind::CommandLine,
         WindowKind::CommandLineHistory,
+        WindowKind::Control,
         WindowKind::DmxSheet,
+        WindowKind::Dimmer,
+        WindowKind::Dynamic,
         WindowKind::Effects,
         WindowKind::EncoderBar,
         WindowKind::Filters,
         WindowKind::FixtureSheet,
+        WindowKind::Focus,
+        WindowKind::Gobo,
         WindowKind::Groups,
         WindowKind::Masters,
         WindowKind::Patch,
         WindowKind::Playbacks,
         WindowKind::Pools,
+        WindowKind::Position,
         WindowKind::Presets,
         WindowKind::RunningPlaybacks,
         WindowKind::SequenceSheet,
+        WindowKind::Shapers,
         WindowKind::Status,
         WindowKind::Timecode,
         WindowKind::Worlds,
@@ -100,50 +118,68 @@ impl WindowKind {
     pub fn title(self) -> &'static str {
         match self {
             WindowKind::ThreeD => "3D Viewer",
+            WindowKind::Beam => "Beam",
+            WindowKind::Color => "Color",
+            WindowKind::CommandLine => "Command Line",
+            WindowKind::CommandLineHistory => "Command Line History",
+            WindowKind::Control => "Control",
+            WindowKind::Dimmer => "Dimmer",
+            WindowKind::DmxSheet => "DMX Sheet",
+            WindowKind::Dynamic => "Dynamic",
+            WindowKind::Effects => "Effects",
             WindowKind::EncoderBar => "Encoder Bar",
+            WindowKind::Filters => "Filters",
             WindowKind::FixtureSheet => "Fixture Sheet",
-            WindowKind::SequenceSheet => "Sequence Sheet",
+            WindowKind::Focus => "Focus",
+            WindowKind::Gobo => "Gobo",
+            WindowKind::Groups => "Groups",
+            WindowKind::Masters => "Masters",
+            WindowKind::Patch => "Patch",
             WindowKind::Playbacks => "Playbacks",
             WindowKind::Pools => "Pools",
+            WindowKind::Position => "Position",
             WindowKind::Presets => "Presets",
-            WindowKind::Groups => "Groups",
-            WindowKind::Worlds => "Worlds",
-            WindowKind::Filters => "Filters",
-            WindowKind::Effects => "Effects",
-            WindowKind::Timecode => "Timecode Viewer",
-            WindowKind::CommandLineHistory => "Command Line History",
-            WindowKind::CommandLine => "Command Line",
-            WindowKind::DmxSheet => "DMX Sheet",
-            WindowKind::Masters => "Masters",
             WindowKind::RunningPlaybacks => "Running Playbacks",
-            WindowKind::Patch => "Patch",
+            WindowKind::SequenceSheet => "Sequence Sheet",
+            WindowKind::Shapers => "Shapers",
             WindowKind::Status => "Status",
+            WindowKind::Timecode => "Timecode Viewer",
+            WindowKind::Worlds => "Worlds",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             WindowKind::ThreeD => "The rig on a lit stage, seen from any angle",
+            WindowKind::Beam => "The Beam preset pool",
+            WindowKind::Color => "The Color preset pool",
+            WindowKind::CommandLine => "A prompt and the last result",
+            WindowKind::CommandLineHistory => "Commands and their results",
+            WindowKind::Control => "The Control preset pool",
+            WindowKind::Dimmer => "The Dimmer preset pool",
+            WindowKind::DmxSheet => "Rendered DMX slot values",
+            WindowKind::Dynamic => "The preset pool of the selected Encoder Bar tab",
+            WindowKind::Effects => "Stored effects and their run state",
             WindowKind::EncoderBar => "Four encoder wheels for the selected fixtures",
+            WindowKind::Filters => "Stored attribute filters",
             WindowKind::FixtureSheet => "Every fixture's current parameter values",
+            WindowKind::Focus => "The Focus preset pool",
+            WindowKind::Gobo => "The Gobo preset pool",
+            WindowKind::Groups => "Stored fixture groups",
+            WindowKind::Masters => "Grand, rate, tempo and page",
+            WindowKind::Patch => "Fixture numbers, types, modes and addresses",
+            WindowKind::Playbacks => "Nine executor faders and the grand master",
+            WindowKind::Pools => "Sequences, presets, groups, worlds, filters and effects",
+            WindowKind::Position => "The Position preset pool",
+            WindowKind::Presets => "Every preset pool in one window",
+            WindowKind::RunningPlaybacks => "Playbacks that are on stage",
             WindowKind::SequenceSheet => {
                 "Cues in the active sequence: No, Name, Trig, Fade, Delay, MIB"
             }
-            WindowKind::Playbacks => "Nine executor faders and the grand master",
-            WindowKind::Pools => "Sequences, presets, groups, worlds, filters and effects",
-            WindowKind::Presets => "The preset pool",
-            WindowKind::Groups => "Stored fixture groups",
-            WindowKind::Worlds => "Stored worlds",
-            WindowKind::Filters => "Stored attribute filters",
-            WindowKind::Effects => "Stored effects and their run state",
-            WindowKind::Timecode => "Timecode shows, tracks and markers",
-            WindowKind::CommandLineHistory => "Commands and their results",
-            WindowKind::CommandLine => "A prompt and the last result",
-            WindowKind::DmxSheet => "Rendered DMX slot values",
-            WindowKind::Masters => "Grand, rate, tempo and page",
-            WindowKind::RunningPlaybacks => "Playbacks that are on stage",
-            WindowKind::Patch => "Fixture numbers, types, modes and addresses",
+            WindowKind::Shapers => "The Shapers preset pool",
             WindowKind::Status => "The same lines as the Status command",
+            WindowKind::Timecode => "Timecode shows, tracks and markers",
+            WindowKind::Worlds => "Stored worlds",
         }
     }
 
@@ -152,23 +188,28 @@ impl WindowKind {
         match self {
             WindowKind::ThreeD => (8, 6),
             WindowKind::EncoderBar => (8, 3),
-            WindowKind::FixtureSheet => (8, 5),
-            WindowKind::SequenceSheet => (8, 5),
-            WindowKind::Playbacks => (5, 4),
-            WindowKind::Pools => (5, 4),
-            WindowKind::Presets => (4, 3),
-            WindowKind::Groups => (4, 3),
-            WindowKind::Worlds => (4, 3),
-            WindowKind::Filters => (4, 3),
-            WindowKind::Effects => (4, 3),
-            WindowKind::Timecode => (7, 4),
-            WindowKind::CommandLineHistory => (6, 4),
-            WindowKind::CommandLine => (6, 2),
-            WindowKind::DmxSheet => (6, 4),
-            WindowKind::Masters => (4, 3),
+            WindowKind::FixtureSheet | WindowKind::SequenceSheet => (8, 5),
+            WindowKind::Playbacks | WindowKind::Pools | WindowKind::Status => (5, 4),
             WindowKind::RunningPlaybacks => (5, 3),
+            WindowKind::Timecode => (7, 4),
+            WindowKind::CommandLineHistory | WindowKind::DmxSheet => (6, 4),
+            WindowKind::CommandLine => (6, 2),
             WindowKind::Patch => (6, 3),
-            WindowKind::Status => (5, 4),
+            WindowKind::Beam
+            | WindowKind::Color
+            | WindowKind::Control
+            | WindowKind::Dimmer
+            | WindowKind::Dynamic
+            | WindowKind::Effects
+            | WindowKind::Filters
+            | WindowKind::Focus
+            | WindowKind::Gobo
+            | WindowKind::Groups
+            | WindowKind::Masters
+            | WindowKind::Position
+            | WindowKind::Presets
+            | WindowKind::Shapers
+            | WindowKind::Worlds => (4, 3),
         }
     }
 
@@ -182,8 +223,14 @@ impl WindowKind {
             WindowKind::FixtureSheet | WindowKind::EncoderBar | WindowKind::SequenceSheet => (4, 2),
             WindowKind::CommandLine | WindowKind::RunningPlaybacks | WindowKind::Status => (2, 1),
             WindowKind::ThreeD
+            | WindowKind::Beam
+            | WindowKind::Color
+            | WindowKind::Control
+            | WindowKind::Dimmer
+            | WindowKind::Dynamic
             | WindowKind::Playbacks
             | WindowKind::Pools
+            | WindowKind::Position
             | WindowKind::Presets
             | WindowKind::Groups
             | WindowKind::Worlds
@@ -193,7 +240,10 @@ impl WindowKind {
             | WindowKind::CommandLineHistory
             | WindowKind::DmxSheet
             | WindowKind::Masters
-            | WindowKind::Patch => (2, 2),
+            | WindowKind::Patch
+            | WindowKind::Focus
+            | WindowKind::Gobo
+            | WindowKind::Shapers => (2, 2),
         }
     }
 }
@@ -204,15 +254,17 @@ impl WindowKind {
 pub enum WindowTab {
     Common,
     Pools,
+    Presets,
     Playback,
     Tools,
     All,
 }
 
 impl WindowTab {
-    pub const ALL: [WindowTab; 5] = [
+    pub const ALL: [WindowTab; 6] = [
         WindowTab::Common,
         WindowTab::Pools,
+        WindowTab::Presets,
         WindowTab::Playback,
         WindowTab::Tools,
         WindowTab::All,
@@ -222,6 +274,7 @@ impl WindowTab {
         match self {
             WindowTab::Common => "Common",
             WindowTab::Pools => "Pools",
+            WindowTab::Presets => "Presets",
             WindowTab::Playback => "Playback",
             WindowTab::Tools => "Tools",
             WindowTab::All => "All",
@@ -241,12 +294,23 @@ impl WindowTab {
         ];
         const POOLS: &[WindowKind] = &[
             WindowKind::Pools,
-            WindowKind::Presets,
             WindowKind::Groups,
             WindowKind::Worlds,
             WindowKind::Filters,
             WindowKind::Effects,
             WindowKind::Timecode,
+        ];
+        const PRESETS: &[WindowKind] = &[
+            WindowKind::Dimmer,
+            WindowKind::Position,
+            WindowKind::Gobo,
+            WindowKind::Color,
+            WindowKind::Beam,
+            WindowKind::Focus,
+            WindowKind::Control,
+            WindowKind::Shapers,
+            WindowKind::Presets,
+            WindowKind::Dynamic,
         ];
         const PLAYBACK: &[WindowKind] = &[
             WindowKind::SequenceSheet,
@@ -266,6 +330,7 @@ impl WindowTab {
         match self {
             WindowTab::Common => COMMON,
             WindowTab::Pools => POOLS,
+            WindowTab::Presets => PRESETS,
             WindowTab::Playback => PLAYBACK,
             WindowTab::Tools => TOOLS,
             WindowTab::All => &WindowKind::ALL,
@@ -689,14 +754,42 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_nineteen_kinds_and_opens_with_the_3d_viewer() {
-        assert_eq!(WindowKind::ALL.len(), 19);
+    fn the_catalogue_has_twenty_eight_kinds_and_opens_with_the_3d_viewer() {
+        assert_eq!(WindowKind::ALL.len(), 28);
         assert_eq!(WindowKind::ALL[0], WindowKind::ThreeD);
         assert_eq!(WindowKind::ThreeD.title(), "3D Viewer");
         assert_eq!(WindowKind::ThreeD.default_size(), (8, 6));
         assert_eq!(WindowKind::ThreeD.min_size(), (2, 2));
         assert!(WindowTab::Common.kinds().contains(&WindowKind::ThreeD));
         assert!(WindowTab::Tools.kinds().contains(&WindowKind::ThreeD));
+    }
+
+    #[test]
+    fn the_presets_tab_holds_each_feature_pool_plus_presets_and_dynamic() {
+        assert_eq!(
+            WindowTab::Presets.kinds(),
+            [
+                WindowKind::Dimmer,
+                WindowKind::Position,
+                WindowKind::Gobo,
+                WindowKind::Color,
+                WindowKind::Beam,
+                WindowKind::Focus,
+                WindowKind::Control,
+                WindowKind::Shapers,
+                WindowKind::Presets,
+                WindowKind::Dynamic,
+            ]
+        );
+        assert!(
+            !WindowTab::Pools.kinds().contains(&WindowKind::Presets),
+            "the multi-type Presets window lives under its own tab"
+        );
+        for kind in WindowTab::Presets.kinds() {
+            assert_eq!(kind.title(), kind.title());
+            assert!(WindowKind::ALL.contains(kind));
+        }
+        assert_eq!(WindowKind::Dynamic.title(), "Dynamic");
     }
 
     #[test]

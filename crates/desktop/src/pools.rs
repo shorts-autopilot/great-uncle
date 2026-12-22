@@ -9,15 +9,23 @@
 //! the selection into that slot, and a dialog asks for the object's name
 //! first.
 //!
-//! This module is headless: it holds the pool descriptions, the band geometry
+//! A preset window shows one type: the eight feature windows (`Dimmer` …
+//! `Shapers`) and `Dynamic`, which follows the Encoder Bar tab. The `Presets`
+//! window stacks every preset pool, and the other pool windows stack their own
+//! bands. One-type preset windows use a fixed grid matching the workspace
+//! background grid cells, so a resize keeps every tile in place and reveals
+//! more of the grid.
+//!
+//! This module is headless: it holds the pool descriptions, the grid geometry
 //! and the commands a tile click or a store dialog produces, so all of it can
 //! be tested without egui, the engine or a window.
 
 use openlight_app::PoolRow;
 
+use crate::encoder::EncoderTab;
 use crate::input::quote_arg;
 use crate::model::delete_command;
-use crate::workspace::WindowKind;
+use crate::workspace::{WindowKind, COLUMNS, ROWS};
 
 /// The eight feature preset pools in desk order, the same order as the Encoder
 /// Bar tabs.
@@ -25,13 +33,18 @@ pub const PRESET_POOLS: [&str; 8] = [
     "Dimmer", "Position", "Gobo", "Color", "Beam", "Focus", "Control", "Shapers",
 ];
 
-/// One tile is a square of this many points, with `POOL_GAP` between tiles.
-pub const POOL_TILE: f32 = 62.0;
-pub const POOL_GAP: f32 = 4.0;
+/// Gap between a band header block and its tile grid, in points.
+pub const POOL_HEADER_GAP: f32 = 4.0;
 /// Vertical space between two pool bands.
 pub const POOL_BAND_GAP: f32 = 6.0;
 /// Width of the band header block left of the tile grid.
 pub const POOL_HEADER_WIDTH: f32 = 92.0;
+/// Columns in the fixed grid of a one-type preset window: one tile per column
+/// of the 12 × 8 workspace background grid.
+pub const POOL_COLUMNS: usize = COLUMNS as usize;
+/// Seam between two tiles of a one-type preset window, in points. Tiles fill
+/// one background grid cell each, so they sit almost seamlessly in the window.
+pub const POOL_GRID_GAP: f32 = 2.0;
 
 /// Whether the command line carries the `Store` keyword, so a click on a pool
 /// tile stores into that slot instead of recalling it. The whole word counts
@@ -229,11 +242,55 @@ pub fn preset_features(known: &[String], pools: &[PoolRow]) -> Vec<String> {
     features
 }
 
-/// The pool bands a window shows. The Pools window stacks every pool: the
-/// preset pools first, then sequences, groups, worlds, filters and effects. A
-/// single-pool window shows only its own pool; any other window kind has no
-/// pool bands.
-pub fn pool_bands(kind: WindowKind, known: &[String], pools: &[PoolRow]) -> Vec<Pool> {
+/// The preset feature pool a one-type preset window shows, or `None` for every
+/// other window. The eight fixed windows name their pool; `Dynamic` asks the
+/// Encoder Bar tab.
+pub fn preset_window_feature(kind: WindowKind, encoder_tab: EncoderTab) -> Option<String> {
+    match kind {
+        WindowKind::Dimmer => Some("Dimmer".to_string()),
+        WindowKind::Position => Some("Position".to_string()),
+        WindowKind::Gobo => Some("Gobo".to_string()),
+        WindowKind::Color => Some("Color".to_string()),
+        WindowKind::Beam => Some("Beam".to_string()),
+        WindowKind::Focus => Some("Focus".to_string()),
+        WindowKind::Control => Some("Control".to_string()),
+        WindowKind::Shapers => Some("Shapers".to_string()),
+        WindowKind::Dynamic => Some(encoder_tab.title().to_string()),
+        _ => None,
+    }
+}
+
+/// Whether this window shows one bare preset pool grid (one type, no band
+/// header): the eight feature windows and `Dynamic`.
+pub fn is_preset_pool_window(kind: WindowKind) -> bool {
+    matches!(
+        kind,
+        WindowKind::Dimmer
+            | WindowKind::Position
+            | WindowKind::Gobo
+            | WindowKind::Color
+            | WindowKind::Beam
+            | WindowKind::Focus
+            | WindowKind::Control
+            | WindowKind::Shapers
+            | WindowKind::Dynamic
+    )
+}
+
+/// The pool bands a window shows. A one-type preset window shows only its own
+/// preset pool; `Presets` stacks every preset pool; the Pools window stacks
+/// every pool, presets first, then sequences, groups, worlds, filters and
+/// effects; Groups, Worlds, Filters and Effects show their own pool. Any other
+/// window kind has no pool bands.
+pub fn pool_bands(
+    kind: WindowKind,
+    known: &[String],
+    pools: &[PoolRow],
+    encoder_tab: EncoderTab,
+) -> Vec<Pool> {
+    if let Some(feature) = preset_window_feature(kind, encoder_tab) {
+        return vec![Pool::Presets { feature }];
+    }
     let presets = || {
         preset_features(known, pools)
             .into_iter()
@@ -259,12 +316,25 @@ pub fn pool_bands(kind: WindowKind, known: &[String], pools: &[PoolRow]) -> Vec<
     }
 }
 
-/// The square tile columns a band fits beside its header at this width.
-pub fn pool_columns(available: f32) -> usize {
-    let usable = available - POOL_HEADER_WIDTH;
-    ((usable + POOL_GAP) / (POOL_TILE + POOL_GAP))
-        .floor()
-        .max(1.0) as usize
+/// One workspace background grid cell in points for a screen of this size.
+pub fn pool_cell(screen_width: f32, screen_height: f32) -> (f32, f32) {
+    (
+        (screen_width / f32::from(COLUMNS)).max(1.0),
+        (screen_height / f32::from(ROWS)).max(1.0),
+    )
+}
+
+/// One tile of the fixed preset grid relative to the grid's top-left corner:
+/// `(x, y, width, height)`. The pitch is one background grid cell and the tile
+/// is inset by half the seam, so resizing the window never moves a tile.
+pub fn grid_tile(column: usize, row: usize, cell: (f32, f32)) -> (f32, f32, f32, f32) {
+    let inset = POOL_GRID_GAP / 2.0;
+    (
+        column as f32 * cell.0 + inset,
+        row as f32 * cell.1 + inset,
+        (cell.0 - POOL_GRID_GAP).max(1.0),
+        (cell.1 - POOL_GRID_GAP).max(1.0),
+    )
 }
 
 /// The tile rows a band shows: every row that holds a stored object, plus one
@@ -274,11 +344,6 @@ pub fn band_rows(highest: u16, columns: usize) -> usize {
     let columns = columns.max(1);
     let used = usize::from(highest).div_ceil(columns);
     (used + 1).max(2)
-}
-
-/// The band height in points for a number of tile rows.
-pub fn band_height(rows: usize) -> f32 {
-    rows.max(1) as f32 * (POOL_TILE + POOL_GAP) - POOL_GAP
 }
 
 /// The stored name of a pool object, or `None` when it has none. The pool
@@ -463,7 +528,7 @@ mod tests {
         assert_eq!(&features[..8], PRESET_POOLS);
         assert_eq!(&features[8..], ["Custom", "Macro"]);
 
-        let bands = pool_bands(WindowKind::Presets, &known, &pools);
+        let bands = pool_bands(WindowKind::Presets, &known, &pools, EncoderTab::Dimmer);
         assert_eq!(bands.len(), 10);
         assert_eq!(bands[3], color());
         assert!(bands
@@ -473,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_pools_window_stacks_presets_first_then_the_data_pools() {
-        let bands = pool_bands(WindowKind::Pools, &[], &[]);
+        let bands = pool_bands(WindowKind::Pools, &[], &[], EncoderTab::Dimmer);
         assert_eq!(bands.len(), 13);
         assert_eq!(bands[3], color());
         assert_eq!(
@@ -486,9 +551,48 @@ mod tests {
                 Pool::Effects
             ]
         );
-        assert_eq!(pool_bands(WindowKind::Groups, &[], &[]), [Pool::Groups]);
-        assert_eq!(pool_bands(WindowKind::Effects, &[], &[]), [Pool::Effects]);
-        assert!(pool_bands(WindowKind::Status, &[], &[]).is_empty());
+        assert_eq!(
+            pool_bands(WindowKind::Groups, &[], &[], EncoderTab::Dimmer),
+            [Pool::Groups]
+        );
+        assert_eq!(
+            pool_bands(WindowKind::Effects, &[], &[], EncoderTab::Dimmer),
+            [Pool::Effects]
+        );
+        assert!(pool_bands(WindowKind::Status, &[], &[], EncoderTab::Dimmer).is_empty());
+    }
+
+    #[test]
+    fn each_one_type_window_shows_only_its_own_preset_pool() {
+        for (kind, feature) in [
+            (WindowKind::Dimmer, "Dimmer"),
+            (WindowKind::Position, "Position"),
+            (WindowKind::Gobo, "Gobo"),
+            (WindowKind::Color, "Color"),
+            (WindowKind::Beam, "Beam"),
+            (WindowKind::Focus, "Focus"),
+            (WindowKind::Control, "Control"),
+            (WindowKind::Shapers, "Shapers"),
+        ] {
+            assert!(is_preset_pool_window(kind));
+            assert_eq!(
+                pool_bands(kind, &[], &[], EncoderTab::Color),
+                [Pool::Presets {
+                    feature: feature.into()
+                }],
+                "{kind:?} shows only its own feature pool"
+            );
+        }
+        assert!(is_preset_pool_window(WindowKind::Dynamic));
+        assert_eq!(
+            pool_bands(WindowKind::Dynamic, &[], &[], EncoderTab::Gobo),
+            [Pool::Presets {
+                feature: "Gobo".into()
+            }],
+            "Dynamic follows the Encoder Bar tab"
+        );
+        assert!(!is_preset_pool_window(WindowKind::Presets));
+        assert!(!is_preset_pool_window(WindowKind::Pools));
     }
 
     #[test]
@@ -515,12 +619,27 @@ mod tests {
     }
 
     #[test]
-    fn a_band_tiles_columns_to_its_width() {
-        let five = POOL_HEADER_WIDTH + 5.0 * POOL_TILE + 4.0 * POOL_GAP;
-        assert_eq!(pool_columns(five), 5);
-        assert_eq!(pool_columns(five - 0.5), 4);
-        assert_eq!(pool_columns(10.0), 1, "a narrow band still shows a tile");
-        assert!(pool_columns(900.0) > pool_columns(400.0));
+    fn one_type_window_tiles_fill_the_background_grid_cells() {
+        let cell = pool_cell(1200.0, 800.0);
+        assert_eq!(cell, (100.0, 100.0));
+        assert_eq!(POOL_COLUMNS, 12, "one column per background grid column");
+        let (x, y, width, height) = grid_tile(0, 0, cell);
+        assert!((x - POOL_GRID_GAP / 2.0).abs() < 0.01);
+        assert!((y - POOL_GRID_GAP / 2.0).abs() < 0.01);
+        assert!((width - (100.0 - POOL_GRID_GAP)).abs() < 0.01);
+        assert!((height - (100.0 - POOL_GRID_GAP)).abs() < 0.01);
+        let (x2, y2, _, _) = grid_tile(1, 1, cell);
+        assert!(
+            (x2 - x - 100.0).abs() < 0.01,
+            "tiles sit one background cell apart across"
+        );
+        assert!(
+            (y2 - y - 100.0).abs() < 0.01,
+            "tiles sit one background cell apart down"
+        );
+        let (_, _, wide, _) = grid_tile(0, 0, (160.0, 120.0));
+        assert!((wide - (160.0 - POOL_GRID_GAP)).abs() < 0.01);
+        assert_eq!(grid_tile(3, 2, cell), grid_tile(3, 2, cell));
     }
 
     #[test]
@@ -536,8 +655,14 @@ mod tests {
         assert_eq!(band_rows(11, 5), 4);
         assert_eq!(band_rows(0, 1), 2);
         assert_eq!(band_rows(3, 1), 4);
-        assert!((band_height(1) - POOL_TILE).abs() < 0.01);
-        assert!((band_height(2) - (2.0 * POOL_TILE + POOL_GAP)).abs() < 0.01);
+        assert_eq!(band_rows(0, POOL_COLUMNS), 2);
+        assert_eq!(
+            band_rows(12, POOL_COLUMNS),
+            2,
+            "12 objects fill the fixed grid row"
+        );
+        assert_eq!(band_rows(13, POOL_COLUMNS), 3);
+        assert_eq!(band_rows(25, POOL_COLUMNS), 4);
     }
 
     #[test]
