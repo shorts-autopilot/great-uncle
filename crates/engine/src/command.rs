@@ -16,6 +16,7 @@
 //! Fixture 1 Color Red | Group 1 Color Red one fixture or a group
 //! Color                                   list the selection's colours
 //! At Preset Color 3                      apply a preset to the selection
+//! At Preset 3                            apply every feature pool stored at 3
 //! Full | Off                              apply to the current selection
 //! Clear | Clear Values | Clear All
 //! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"] [Name "Robin 1"]
@@ -38,8 +39,9 @@
 //! Macro 1 "cue" Blackout; Wait 2; Blackout Off
 //! Macro 1 Add "Store Cue 1" / Macro 1 Delete / Macro [1] / Macro 1 Run
 //! New [Show] ["name"]
-//! Store Preset <Feature> <n> ["name"]    capture the programmer
-//! Delete Preset <Feature> <n> | Preset
+//! Store Preset <Feature> <n> ["name"]    capture one feature pool
+//! Store Preset <n> ["name"]              capture every programmer pool at n
+//! Delete Preset <Feature> <n> | <n> | Preset
 //! Store Cue 1 ["name"] [Fade 2] [Delay 0.5] [Mib [On|Off]] [Sequence 2]
 //! Store Cue 1 Merge | Replace           merge into the cue, or hold only the programmer
 //! Store Cue 2 Follow 1.5 | Time 0.5      automatic triggers
@@ -134,11 +136,19 @@ pub enum Level {
     Full,
 }
 
-/// Where a level comes from: a literal, or a preset in a feature pool.
+/// Where a level comes from: a literal, a preset in a feature pool, or every
+/// feature pool stored at one preset number.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LevelSource {
     Level(Level),
-    Preset { feature: String, number: u16 },
+    Preset {
+        feature: String,
+        number: u16,
+    },
+    /// `At Preset 3`: every feature pool stored at that preset number.
+    PresetNumber {
+        number: u16,
+    },
 }
 
 /// A trigger as written on the command line: `Go`, `Follow 1.5` or `Time 2`.
@@ -377,8 +387,18 @@ pub enum Command {
         number: u16,
         name: Option<String>,
     },
+    /// `Store Preset <n> ["name"]`: capture every feature pool the programmer
+    /// holds for the selection into one multi-type preset number.
+    StorePresetAll {
+        number: u16,
+        name: Option<String>,
+    },
     DeletePreset {
         feature: String,
+        number: u16,
+    },
+    /// `Delete Preset <n>`: delete every feature pool stored at that number.
+    DeletePresetAll {
         number: u16,
     },
     ListPresets,
@@ -2447,15 +2467,24 @@ impl Parser<'_> {
         }
     }
 
-    /// `[<Attribute>] <level>` or `[<Attribute>] Preset <Feature> <n>`.
+    /// `[<Attribute>] <level>`, `[<Attribute>] Preset <Feature> <n>` or
+    /// `[<Attribute>] Preset <n>` (every feature pool at that number).
     fn level_source(&mut self) -> Result<(Option<String>, LevelSource), CommandError> {
         if self.eat_word("preset") {
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                let number = self.whole_number("preset number")?;
+                return Ok((None, LevelSource::PresetNumber { number }));
+            }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
             return Ok((None, LevelSource::Preset { feature, number }));
         }
         let attribute = self.optional_attribute();
         if self.eat_word("preset") {
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                let number = self.whole_number("preset number")?;
+                return Ok((attribute, LevelSource::PresetNumber { number }));
+            }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
             return Ok((attribute, LevelSource::Preset { feature, number }));
@@ -3263,6 +3292,12 @@ impl Parser<'_> {
             });
         }
         if self.eat_word("preset") {
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                let number = self.whole_number("preset number")?;
+                let name = self.optional_name()?;
+                self.expect_end()?;
+                return Ok(Command::StorePresetAll { number, name });
+            }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
             let name = self.optional_name()?;
@@ -3382,6 +3417,11 @@ impl Parser<'_> {
             return Ok(Command::DeleteTimecode { number });
         }
         if self.eat_word("preset") {
+            if matches!(self.peek(), Some(Token::Number(_))) {
+                let number = self.whole_number("preset number")?;
+                self.expect_end()?;
+                return Ok(Command::DeletePresetAll { number });
+            }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
             self.expect_end()?;
@@ -4293,6 +4333,22 @@ mod tests {
             }
         );
         assert_eq!(
+            command("At Preset 3"),
+            Command::SetLevel {
+                fixtures: None,
+                attribute: None,
+                source: LevelSource::PresetNumber { number: 3 }
+            }
+        );
+        assert_eq!(
+            command("Fixture 1 At Preset 3"),
+            Command::SetLevel {
+                fixtures: Some(vec![1]),
+                attribute: None,
+                source: LevelSource::PresetNumber { number: 3 }
+            }
+        );
+        assert_eq!(
             command("At Red 25"),
             Command::SetLevel {
                 fixtures: None,
@@ -4310,6 +4366,13 @@ mod tests {
                 feature: "Color".into(),
                 number: 2,
                 name: Some("Deep Blue".into()),
+            }
+        );
+        assert_eq!(
+            command(r#"Store Preset 2 "Look""#),
+            Command::StorePresetAll {
+                number: 2,
+                name: Some("Look".into()),
             }
         );
         assert_eq!(
@@ -4492,6 +4555,10 @@ mod tests {
                 feature: "Beam".into(),
                 number: 1
             }
+        );
+        assert_eq!(
+            command("Delete Preset 1"),
+            Command::DeletePresetAll { number: 1 }
         );
     }
 

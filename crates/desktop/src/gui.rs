@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use openlight_app::{App, Snapshot};
 use openlight_desktop::encoder::EncoderTab;
+use openlight_desktop::pools::is_pool_grid_window;
 use openlight_desktop::view3d::Camera;
 use openlight_desktop::workspace::{
     GridRect, Window, WindowId, WindowKind, WindowTab, COLUMNS, ROWS,
@@ -370,100 +371,112 @@ impl Desktop {
             return;
         }
 
-        // The outline shows exactly which grid cells the window occupies; the
-        // frame is inset inside it, so the claimed space stays readable.
-        ui.painter().rect_stroke(
-            footprint.shrink(1.0),
-            egui::CornerRadius::same(3),
-            Stroke::new(1.0_f32, WINDOW_OUTLINE),
-            egui::StrokeKind::Inside,
-        );
-
-        let mut child = ui.new_child(UiBuilder::new().max_rect(window_rect));
-        child.set_clip_rect(window_rect);
         let mut close = false;
         let mut drag_start = None;
         let mut resize_start = None;
 
-        egui::Frame::new()
-            .fill(WINDOW)
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(52, 59, 70)))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(Margin::same(4))
-            .show(&mut child, |ui| {
-                ui.set_clip_rect(window_rect);
-                // The whole title bar is the drag handle; the close button is
-                // created afterwards, so it wins the corner hit test.
-                let header_rect =
-                    Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 20.0));
-                ui.painter()
-                    .rect_filled(header_rect, egui::CornerRadius::same(2), WINDOW_HEADER);
-                let header = ui.interact(
-                    header_rect,
-                    ui.id().with(("window-drag", window.id.0)),
-                    Sense::click_and_drag(),
-                );
-                if header.drag_started() {
-                    drag_start = header.interact_pointer_pos();
-                }
-                ui.horizontal(|ui| {
-                    // Reserve room for the close button first; a narrow window
-                    // truncates a long title instead of pushing the × away.
-                    let title_width = (ui.available_width() - 24.0).max(0.0);
-                    ui.add_sized(
-                        [title_width, 18.0],
-                        egui::Label::new(
-                            RichText::new(title.as_ref())
-                                .strong()
-                                .color(Color32::from_rgb(222, 226, 233)),
-                        )
-                        .truncate(),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .small_button(RichText::new("×").color(DANGER))
-                            .on_hover_text("Close window")
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                    });
-                });
-                ui.separator();
-                // A faint body fill makes the used area of the window obvious
-                // on the dark canvas.
-                let body = ui.available_rect_before_wrap();
-                ui.painter().rect_filled(body, 2, PANE_FILL);
-                ui.push_id(window.id, |ui| {
-                    self.window_body(window.id, window.kind, ui);
-                });
+        if is_pool_grid_window(window.kind) {
+            let (grid_close, grid_drag, grid_resize) =
+                self.draw_pool_grid_frame(ui, window, title.as_ref(), footprint);
+            close = grid_close;
+            drag_start = grid_drag;
+            resize_start = grid_resize;
+        } else {
+            // The outline shows exactly which grid cells the window occupies; the
+            // frame is inset inside it, so the claimed space stays readable.
+            ui.painter().rect_stroke(
+                footprint.shrink(1.0),
+                egui::CornerRadius::same(3),
+                Stroke::new(1.0_f32, WINDOW_OUTLINE),
+                egui::StrokeKind::Inside,
+            );
 
-                // The grip is created after the body so it wins hit testing in
-                // the lower-right corner.
-                let grip =
-                    Rect::from_min_size(window_rect.max - Vec2::splat(14.0), Vec2::splat(14.0));
-                let response = ui.interact(
-                    grip,
-                    ui.id().with(("window-resize", window.id.0)),
-                    Sense::drag(),
-                );
-                ui.painter().line_segment(
-                    [
-                        grip.right_bottom() - Vec2::new(2.0, 10.0),
-                        grip.right_bottom() - Vec2::new(10.0, 2.0),
-                    ],
-                    Stroke::new(1.0_f32, MUTED),
-                );
-                if response.drag_started() {
-                    resize_start = response.interact_pointer_pos();
-                }
-                ui.painter().rect_stroke(
-                    grip,
-                    0.0,
-                    Stroke::new(0.5_f32, Color32::from_rgb(70, 78, 90)),
-                    egui::StrokeKind::Inside,
-                );
-            });
+            let mut child = ui.new_child(UiBuilder::new().max_rect(window_rect));
+            child.set_clip_rect(window_rect);
+
+            egui::Frame::new()
+                .fill(WINDOW)
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(52, 59, 70)))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(Margin::same(4))
+                .show(&mut child, |ui| {
+                    ui.set_clip_rect(window_rect);
+                    // The whole title bar is the drag handle; the close button is
+                    // created afterwards, so it wins the corner hit test.
+                    let header_rect =
+                        Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 20.0));
+                    ui.painter().rect_filled(
+                        header_rect,
+                        egui::CornerRadius::same(2),
+                        WINDOW_HEADER,
+                    );
+                    let header = ui.interact(
+                        header_rect,
+                        ui.id().with(("window-drag", window.id.0)),
+                        Sense::click_and_drag(),
+                    );
+                    if header.drag_started() {
+                        drag_start = header.interact_pointer_pos();
+                    }
+                    ui.horizontal(|ui| {
+                        // Reserve room for the close button first; a narrow window
+                        // truncates a long title instead of pushing the × away.
+                        let title_width = (ui.available_width() - 24.0).max(0.0);
+                        ui.add_sized(
+                            [title_width, 18.0],
+                            egui::Label::new(
+                                RichText::new(title.as_ref())
+                                    .strong()
+                                    .color(Color32::from_rgb(222, 226, 233)),
+                            )
+                            .truncate(),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .small_button(RichText::new("×").color(DANGER))
+                                .on_hover_text("Close window")
+                                .clicked()
+                            {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    // A faint body fill makes the used area of the window obvious
+                    // on the dark canvas.
+                    let body = ui.available_rect_before_wrap();
+                    ui.painter().rect_filled(body, 2, PANE_FILL);
+                    ui.push_id(window.id, |ui| {
+                        self.window_body(window.id, window.kind, ui);
+                    });
+
+                    // The grip is created after the body so it wins hit testing in
+                    // the lower-right corner.
+                    let grip =
+                        Rect::from_min_size(window_rect.max - Vec2::splat(14.0), Vec2::splat(14.0));
+                    let response = ui.interact(
+                        grip,
+                        ui.id().with(("window-resize", window.id.0)),
+                        Sense::drag(),
+                    );
+                    ui.painter().line_segment(
+                        [
+                            grip.right_bottom() - Vec2::new(2.0, 10.0),
+                            grip.right_bottom() - Vec2::new(10.0, 2.0),
+                        ],
+                        Stroke::new(1.0_f32, MUTED),
+                    );
+                    if response.drag_started() {
+                        resize_start = response.interact_pointer_pos();
+                    }
+                    ui.painter().rect_stroke(
+                        grip,
+                        0.0,
+                        Stroke::new(0.5_f32, Color32::from_rgb(70, 78, 90)),
+                        egui::StrokeKind::Inside,
+                    );
+                });
+        }
 
         if let Some(pointer) = drag_start {
             self.drag = Some(DragState {

@@ -129,50 +129,64 @@ tab for them: **Dimmer**, **Position**, **Gobo**, **Color**, **Beam**, **Focus**
 **Control**, **Shapers**, **Presets** and **Dynamic**. Each feature window shows
 only its own feature pool; **Dynamic** shows the pool of the tab selected in
 the Encoder Bar (the selected tab is desk state shared by every Encoder Bar
-window, and the Dynamic title bar names the pool it follows). Every pool tile
-fills one cell of the workspace background grid (a thin 2-point seam between
-tiles) and sits on a fixed 12-column grid that the window clips. Resizing a
-pool window keeps every tile in place and just shows more of the grid; both
-scrollbars reach any hidden tile. A one-type preset window is a bare grid of
-tiles with no band header and no programmer text line. The **Presets** window
-stacks every preset feature pool in desk order (Dimmer, Position, Gobo, Color,
-Beam, Focus, Control, Shapers, then any other pool the show or a stored preset
-uses) as bands; Groups, Worlds, Filters and Effects show their own pool as one
-band; the Pools window stacks all of them — the preset pools first, then
-Sequences, Groups, Worlds, Filters and Effects. A band has a coloured header
-block (teal for a preset pool, blue-grey for a data pool) with `Preset 4` or
-`Data Pool` above the pool name, and tiles on the same fixed grid to the
-right. No pool window shows a programmer message line. Every grid always
-shows one full empty row beyond its last stored object (two rows for an empty
-pool), so there is always a dark tile to store into. A slot that holds an object is a
-lighter tile with the object's name; a slot without an object is dark and
-blank apart from its slot number. Clicking an object tile recalls it: a preset
-runs `At Preset <Feature> <n>` on the selection, a group `Group <n>`, a world
-or filter toggles `World <n>`/`World All` or `Filter <n>`/`Filter All`, an
-effect toggles `Effect <n> On`/`Off`, and a sequence runs `Sequence <n>
-Select`. An active object has an accent border. Right-clicking an occupied tile
-asks before running the matching `Delete` command; sequences have no delete
-command.
+window, and the Dynamic title bar names the pool it follows). The **Presets**
+window is one multi-type pool: one preset number holds several value types in
+one tile, labelled with its stored name (or `Preset <n>`); a tile with
+mixed feature names shows them joined with ` / `, and its Store dialog starts
+with an empty name so storing keeps each feature's own name. Every single-pool
+window is a bare grid of tiles with no separate title bar, band header or
+programmer text line: its tiles fill the window's whole grid footprint (a
+window 3 cells wide and 5 tall shows 3 columns of 5 rows), aligned exactly to
+the workspace background grid cells with a thin 2-point seam. The title, drag
+strip and close `×` are a compact overlay on the top row, and the resize grip
+sits in the bottom-right corner. The grid is endless: the window shows the
+cells that fit its current size. With two or more rows the tiles reflow into
+the fitted columns — 1-3 on the top row, 4-6 on the next, and so on — and
+scroll down through every slot; a window one cell tall (minimum 2 × 1) is one
+endless row that scrolls horizontally only. Scroll bars are hidden; the wheel
+scrolls the grid, and a window re-fits the cells and returns to its first slot
+when it is first added or resized. The **Pools** window stacks bands: the
+multi-type **Presets** pool first (caption `Preset Pool`), then Sequences,
+Groups, Worlds, Filters and Effects. Groups, Worlds, Filters and Effects show
+their own pool as one bare grid. A band has a coloured header block (teal for a preset pool,
+blue-grey for a data pool) with `Data Pool` above the pool name, and the same
+background-grid tiles to the right; bands reflow their columns to fit the
+window and scroll down with hidden scroll bars. No pool window shows a
+programmer message line. A slot that holds an object is a lighter tile with
+the object's name; a slot without an object is dark and blank apart from its
+slot number. Clicking an object tile recalls it: a typed preset runs
+`At Preset <Feature> <n>` on the selection, a multi-type preset runs
+`At Preset <n>` to apply every feature pool stored at that number, a group
+`Group <n>`, a world or filter toggles `World <n>`/`World All` or
+`Filter <n>`/`Filter All`, an effect toggles `Effect <n> On`/`Off`, and a
+sequence runs `Sequence <n> Select`. An active object has an accent border.
+Right-clicking an occupied tile asks before running the matching `Delete`
+command (`Delete Preset <n>` for a multi-type preset tile); sequences have no
+delete command.
 
 There is no Store button. The command line is the switch: type `Store` in the
 command line prompt of the Command Line or Command Line History window. When
 the line has `Store` in it (the whole word, in any letter case), the next tile
 click, dark or occupied, opens a dialog that names its command (`Store Preset
-Color 1`) and asks for the object's name, prefilled with the stored name when
-the slot already holds an object. `Please` or Enter
+Color 1` or `Store Preset 1`) and asks for the object's name, prefilled with
+the stored name when the slot already holds an object (a multi-type tile keeps
+the prefill only when all its feature entries share one name). `Please` or Enter
 runs the pool's `Store` command through the model — `Store Preset <Feature>
-<n>`, `Store Group <n>`, `Store World <n>`, `Store Effect <n>` (engine
-defaults; the dialog says an occupied tile is replaced with them) or `Store
-Filter <n> … <features>`, where the dialog offers the feature pools the
-fixture types declare as chips. On a sequence tile the field is `Cue 1 name`
-and the store runs `Store Cue 1 "<name>" Sequence <n>`: a new sequence appears
-with one cue, and an occupied sequence tile merges the programmer into its cue
-1. The new or renamed tile then shows its name (or its default label). A
-rejected command keeps the dialog open with its error and keeps Store in the
-command line; a successful store clears the command line, and Escape or Cancel
-closes the dialog and clears Store from the command line. Closing a pool
-window closes its dialog. A preset store captures only that feature pool's
-values and ignores every other attribute in the programmer. Bare `Go`, `Go-`
+<n>` for a typed preset, `Store Preset <n>` for a multi-type Presets tile
+(stores every value in the programmer across its feature pools), `Store Group
+<n>`, `Store World <n>`, `Store Effect <n>` (engine defaults; the dialog says
+an occupied tile is replaced with them) or `Store Filter <n> … <features>`,
+where the dialog offers the feature pools the fixture types declare as chips.
+On a sequence tile the field is `Cue 1 name` and the store runs `Store Cue 1
+"<name>" Sequence <n>`: a new sequence appears with one cue, and an occupied
+sequence tile merges the programmer into its cue 1. The new or renamed tile
+then shows its name (or its default label). A rejected command keeps the
+dialog open with its error and keeps Store in the command line; a successful
+store clears the command line, and Escape or Cancel closes the dialog and
+clears Store from the command line. Closing a pool window closes its dialog.
+A typed preset store captures only that feature pool's values and ignores
+every other attribute in the programmer; a multi-type `Store Preset <n>`
+captures every feature pool that has programmer values. Bare `Go`, `Go-`
 and `Go Cue <n>` play the active sequence;
 an explicit sequence or executor still wins. `Go` on the last cue of a sequence wraps back to its first cue.
 Bare `Clear` drops the selection first and keeps the programmer values; a

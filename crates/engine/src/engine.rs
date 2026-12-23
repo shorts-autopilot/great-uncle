@@ -757,7 +757,9 @@ impl Engine {
                 number,
                 name,
             } => self.store_preset(&feature, number, name),
+            Command::StorePresetAll { number, name } => self.store_preset_all(number, name),
             Command::DeletePreset { feature, number } => self.delete_preset(&feature, number),
+            Command::DeletePresetAll { number } => self.delete_preset_all(number),
             Command::ListPresets => Ok(self.preset_list()),
             Command::StoreCue {
                 sequence,
@@ -1058,6 +1060,17 @@ impl Engine {
                     ));
                 }
                 let outcome = self.apply_preset(&targets, &feature, number)?;
+                self.desk.selection = targets;
+                return Ok(outcome);
+            }
+            LevelSource::PresetNumber { number } => {
+                if attribute.is_some() {
+                    return Err(CommandError::with_hint(
+                        "a preset cannot be combined with an attribute",
+                        "use `At ColorAdd_R 50` or `At Preset 1`, not both",
+                    ));
+                }
+                let outcome = self.apply_preset_all(&targets, number)?;
                 self.desk.selection = targets;
                 return Ok(outcome);
             }
@@ -4002,6 +4015,214 @@ impl Engine {
         Ok(CommandOutcome::message(message))
     }
 
+    /// `Store Preset <n> ["name"]`: capture every feature pool that the
+    /// programmer holds for the selection into one multi-type preset number.
+    /// Each pool keeps its own typed values, so `At Preset <n>` applies them
+    /// all and the typed `At Preset <Feature> <n>` still applies one.
+    fn store_preset_all(
+        &mut self,
+        number: u16,
+        name: Option<String>,
+    ) -> Result<CommandOutcome, CommandError> {
+        if number == 0 {
+            return Err(CommandError::new("preset number 0 is not allowed"));
+        }
+        let captured_programmer = self.capture_programmer()?;
+        let targets = self.programmer_targets()?;
+        if captured_programmer.is_empty() {
+            return Err(CommandError::with_hint(
+                format!("nothing in the programmer to store in preset {number}"),
+                if let Some(filter) = self.active_filter() {
+                    format!("the filter allows: {}", filter.features.join(", "))
+                } else {
+                    format!(
+                        "set values first, e.g. `Fixture 1 At 50`, then `Store Preset {number}`"
+                    )
+                },
+            ));
+        }
+        let mut pools: Vec<String> = Vec::new();
+        for (target, attributes) in captured_programmer.fixtures() {
+            let Some(fixture) = self.show.fixture(target) else {
+                continue;
+            };
+            let (fixture_type, mode) = self
+                .show
+                .mode_for(fixture)
+                .map_err(|error| CommandError::new(format!("fixture {target}: {error}")))?;
+            for attribute in attributes.keys() {
+                let Some(channel) = mode.channel_for(attribute) else {
+                    continue;
+                };
+                let pool = preset::pool_for(fixture_type, &channel.attribute);
+                if !pools.iter().any(|known| known.eq_ignore_ascii_case(&pool)) {
+                    pools.push(pool);
+                }
+            }
+        }
+        let mut captured: Vec<(String, preset::PresetValues)> = Vec::new();
+        for pool in &pools {
+            let (canonical, values) =
+                preset::capture(&self.show, &self.desk.programmer, &targets, pool)
+                    .map_err(CommandError::new)?;
+            if !values.is_empty() {
+                captured.push((canonical, values));
+            }
+        }
+        if captured.is_empty() {
+            return Err(CommandError::with_hint(
+                format!("nothing in the programmer to store in preset {number}"),
+                "set values first, e.g. `Fixture 1 At 50`",
+            ));
+        }
+        captured.sort_by(|left, right| {
+            left.0
+                .to_ascii_lowercase()
+                .cmp(&right.0.to_ascii_lowercase())
+        });
+        let pool_count = captured.len();
+        let type_count: usize = captured.iter().map(|(_, values)| values.len()).sum();
+        let value_count: usize = captured
+            .iter()
+            .map(|(_, values)| values.values().map(BTreeMap::len).sum::<usize>())
+            .sum();
+        let name_label = name
+            .as_ref()
+            .map(|name| format!(" \"{name}\""))
+            .unwrap_or_default();
+        let message = self.mutate(|show| {
+            let existed = show
+                .presets
+                .iter()
+                .any(|preset| preset.number == number);
+            let existing_names: Vec<(String, String)> = show
+                .presets
+                .iter()
+                .filter(|preset| preset.number == number)
+                .map(|preset| (preset.feature.clone(), preset.name.clone()))
+                .collect();
+            show.presets.retain(|preset| preset.number != number);
+            for (feature, values) in &captured {
+                let entry_name = match &name {
+                    Some(name) => name.clone(),
+                    None => existing_names
+                        .iter()
+                        .find(|(known, _)| known.eq_ignore_ascii_case(feature))
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_default(),
+                };
+                show.presets.push(Preset {
+                    feature: feature.clone(),
+                    number,
+                    name: entry_name,
+                    values: values.clone(),
+                });
+            }
+            show.presets.sort_by(|left, right| {
+                left.feature
+                    .to_ascii_lowercase()
+                    .cmp(&right.feature.to_ascii_lowercase())
+                    .then(left.number.cmp(&right.number))
+            });
+            Ok(format!(
+                "{} preset {number}{name_label} ({pool_count} pool{}, {type_count} fixture type{}, {value_count} values)",
+                if existed { "Updated" } else { "Stored" },
+                if pool_count == 1 { "" } else { "s" },
+                if type_count == 1 { "" } else { "s" },
+            ))
+        })?;
+        Ok(CommandOutcome::message(message))
+    }
+
+    /// `At Preset <n>`: apply every feature pool stored at that preset number.
+    fn apply_preset_all(
+        &mut self,
+        targets: &[u16],
+        number: u16,
+    ) -> Result<CommandOutcome, CommandError> {
+        let presets: Vec<Preset> = self
+            .show
+            .presets
+            .iter()
+            .filter(|preset| preset.number == number)
+            .cloned()
+            .collect();
+        if presets.is_empty() {
+            return Err(CommandError::with_hint(
+                format!("preset {number} does not exist"),
+                format!("store one first: `Store Preset {number}`"),
+            ));
+        }
+        let presets: Vec<Preset> = if let Some(filter) = self.active_filter() {
+            let allowed: Vec<Preset> = presets
+                .into_iter()
+                .filter(|preset| filter.allows(&preset.feature))
+                .collect();
+            if allowed.is_empty() {
+                return Err(CommandError::with_hint(
+                    format!("preset {number} is outside {}", filter.display_name()),
+                    format!("the filter allows: {}", filter.features.join(", ")),
+                ));
+            }
+            allowed
+        } else {
+            presets
+        };
+        let mut assignments = Vec::new();
+        let mut skipped = Vec::new();
+        for target in targets {
+            let Some(fixture) = self.show.fixture(*target) else {
+                continue;
+            };
+            let mut values: BTreeMap<String, f64> = BTreeMap::new();
+            for preset in &presets {
+                for (attribute, level) in preset::resolve(preset, &self.show, fixture) {
+                    values.insert(attribute, level);
+                }
+            }
+            if values.is_empty() {
+                skipped.push(*target);
+            } else {
+                assignments.push((*target, values));
+            }
+        }
+        if assignments.is_empty() {
+            return Err(CommandError::with_hint(
+                format!("preset {number} has no values for the selection"),
+                "presets store values per fixture type; store this one from a fixture of this type",
+            ));
+        }
+        let applied = assignments.len();
+        let value_count: usize = assignments.iter().map(|(_, values)| values.len()).sum();
+        let name = presets
+            .iter()
+            .map(|preset| preset.name.trim())
+            .find(|name| !name.is_empty());
+        let label = match name {
+            Some(name) => format!("{number} \"{name}\""),
+            None => number.to_string(),
+        };
+        let message = self.edit_programmer(|programmer| {
+            for (number, values) in &assignments {
+                for (attribute, level) in values {
+                    programmer.set(*number, attribute, *level);
+                }
+            }
+            format!(
+                "Applied preset {label} to {applied} fixture{} ({value_count} values)",
+                if applied == 1 { "" } else { "s" }
+            )
+        });
+        let mut lines = vec![message];
+        if !skipped.is_empty() {
+            lines.push(format!(
+                "Skipped {}: no values stored for that fixture type",
+                format_fixture_list(&skipped)
+            ));
+        }
+        Ok(CommandOutcome::with_lines(lines))
+    }
+
     fn apply_preset(
         &mut self,
         targets: &[u16],
@@ -4103,6 +4324,26 @@ impl Engine {
                 !(preset.number == number && preset.feature.eq_ignore_ascii_case(feature.trim()))
             });
             Ok(format!("Deleted preset {feature} {number}"))
+        })?;
+        Ok(CommandOutcome::message(message))
+    }
+
+    /// `Delete Preset <n>`: delete every feature pool stored at that number.
+    fn delete_preset_all(&mut self, number: u16) -> Result<CommandOutcome, CommandError> {
+        if !self
+            .show
+            .presets
+            .iter()
+            .any(|preset| preset.number == number)
+        {
+            return Err(CommandError::with_hint(
+                format!("preset {number} does not exist"),
+                "`Preset` lists the stored presets",
+            ));
+        }
+        let message = self.mutate(|show| {
+            show.presets.retain(|preset| preset.number != number);
+            Ok(format!("Deleted preset {number}"))
         })?;
         Ok(CommandOutcome::message(message))
     }
@@ -9083,7 +9324,7 @@ pub const HELP: &[&str] = &[
     "Align [Dimmer] 0 Thru 100 [Transition Sinus] / AlignTransition Linear",
     "Fixture 1 Gobo 2 / Gobo \"Rotate CW\"     choose a channel set",
     "Fixture 1 Gobo / Group 1 Gobo          list the sets and the current one",
-    "At Preset Color 3                     apply a stored preset",
+    "At Preset Color 3 / At Preset 3       apply a typed preset, or every pool at that number",
     "At 50 / Full / Off                     apply to the current selection",
     "Clear | Clear Values | Clear All        drop selection, then clear programmer values",
     "Patch Fixture 1 At 1.001 Type \"<fixture type>\" [Mode \"<mode>\"] [Name \"<name>\"]",
@@ -9102,8 +9343,9 @@ pub const HELP: &[&str] = &[
     "Macro 1 \"cue\" Blackout; Wait 2; Blackout Off  store a named sequence",
     "Macro 1 Add \"Store Cue 1\" / Macro 1 Delete / Macro [1] / Macro 1 Run",
     "New [Show] [\"name\"]                    start an empty show",
-    "Store Preset Color 1 \"Warm\"           capture the programmer in a pool",
-    "Delete Preset Color 1 / Preset        delete or list presets",
+    "Store Preset Color 1 \"Warm\"           capture one feature pool",
+    "Store Preset 1 \"Look\"                 capture every programmer pool at one number",
+    "Delete Preset Color 1 / 1 / Preset    delete one pool, one number, or list presets",
     "Store Cue 1 [\"name\"] [Fade 2] [Delay 0.5] [Mib] [Sequence 2]",
     "Store Cue 2 Follow 1.5 / Time 0.5  start without a button",
     "Store Cue 4 Merge / Replace           merge into the cue, or hold only the programmer",
@@ -10393,6 +10635,69 @@ mod tests {
         assert!(
             !stored.contains_key("ColorAdd_R"),
             "a Dimmer preset stores only Dimmer values: {stored:?}"
+        );
+    }
+
+    #[test]
+    fn a_multi_type_preset_stores_and_applies_every_programmer_pool() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At 40").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R Full").unwrap();
+        let outcome = engine.execute(r#"Store Preset 5 "Look""#).unwrap();
+        assert!(
+            outcome.lines[0].contains("Stored preset 5 \"Look\""),
+            "{outcome:?}"
+        );
+        assert!(outcome.lines[0].contains("2 pools"), "{outcome:?}");
+        let color = engine.show.preset("color", 5).expect("Color values at 5");
+        let dimmer = engine.show.preset("dimmer", 5).expect("Dimmer values at 5");
+        assert_eq!(color.name, "Look");
+        assert_eq!(dimmer.name, "Look");
+        assert!((dimmer.values["OpenLight Demo Wash"]["Dimmer"] - 0.4).abs() < 1e-9);
+        assert!(color.values["OpenLight Demo Wash"].contains_key("ColorAdd_R"));
+        assert!(
+            engine.show.preset("position", 5).is_none(),
+            "a pool without programmer values is not stored"
+        );
+
+        engine.execute("Fixture 1 At 10").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 20").unwrap();
+        engine.execute("At Preset 5").unwrap();
+        assert!((engine.desk.programmer.get(1, "Dimmer").unwrap() - 0.4).abs() < 1e-9);
+        assert_eq!(engine.desk.programmer.get(1, "ColorAdd_R"), Some(1.0));
+
+        let error = engine.execute("Delete Preset 9").unwrap_err();
+        assert!(error.message.contains("does not exist"), "{error}");
+        engine.execute("Delete Preset 5").unwrap();
+        assert!(engine.show.presets.iter().all(|preset| preset.number != 5));
+    }
+
+    #[test]
+    fn restoring_a_multi_type_preset_replaces_the_whole_preset() {
+        let mut engine = engine();
+        engine.execute("Fixture 1 At 40").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R Full").unwrap();
+        engine.execute(r#"Store Preset 7 "Look""#).unwrap();
+        engine.execute("Clear All").unwrap();
+        engine.execute("Fixture 1 At 30").unwrap();
+        let outcome = engine.execute("Store Preset 7").unwrap();
+        assert!(outcome.lines[0].contains("Updated preset 7"), "{outcome:?}");
+        assert!(outcome.lines[0].contains("1 pool"), "{outcome:?}");
+        let dimmer = engine.show.preset("dimmer", 7).expect("Dimmer is stored");
+        assert_eq!(dimmer.name, "Look", "an empty name keeps the stored name");
+        assert!(
+            engine.show.preset("color", 7).is_none(),
+            "storing preset 7 again replaces all of its feature pools"
+        );
+
+        engine.execute("Fixture 1 At 10").unwrap();
+        engine.execute("Fixture 1 At ColorAdd_R 20").unwrap();
+        engine.execute("At Preset 7").unwrap();
+        assert!((engine.desk.programmer.get(1, "Dimmer").unwrap() - 0.3).abs() < 1e-9);
+        assert_eq!(
+            engine.desk.programmer.get(1, "ColorAdd_R"),
+            Some(0.2),
+            "At Preset 7 applies only the pools now stored at 7"
         );
     }
 

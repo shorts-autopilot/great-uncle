@@ -11,10 +11,11 @@
 //!
 //! A preset window shows one type: the eight feature windows (`Dimmer` …
 //! `Shapers`) and `Dynamic`, which follows the Encoder Bar tab. The `Presets`
-//! window stacks every preset pool, and the other pool windows stack their own
-//! bands. One-type preset windows use a fixed grid matching the workspace
-//! background grid cells, so a resize keeps every tile in place and reveals
-//! more of the grid.
+//! window is one multi-type pool: one tile holds every feature pool stored at
+//! that preset number. Every pool window is one bare grid of cells that match
+//! the workspace background grid; the grid is endless and shows the cells that
+//! fit the window size, reflowing rows on resize. The Pools window stacks the
+//! pools as bands.
 //!
 //! This module is headless: it holds the pool descriptions, the grid geometry
 //! and the commands a tile click or a store dialog produces, so all of it can
@@ -39,11 +40,12 @@ pub const POOL_HEADER_GAP: f32 = 4.0;
 pub const POOL_BAND_GAP: f32 = 6.0;
 /// Width of the band header block left of the tile grid.
 pub const POOL_HEADER_WIDTH: f32 = 92.0;
-/// Columns in the fixed grid of a one-type preset window: one tile per column
-/// of the 12 × 8 workspace background grid.
-pub const POOL_COLUMNS: usize = COLUMNS as usize;
-/// Seam between two tiles of a one-type preset window, in points. Tiles fill
-/// one background grid cell each, so they sit almost seamlessly in the window.
+/// The most tile numbers a pool grid holds: one for every number a `u16`
+/// holds. The grid is endless for the operator: these are all the slots a pool
+/// can address, and scrolling reaches every one of them.
+pub const POOL_SLOTS: usize = u16::MAX as usize;
+/// Seam between two tiles, in points. Tiles fill one background grid cell
+/// each, so they sit almost seamlessly in the window.
 pub const POOL_GRID_GAP: f32 = 2.0;
 
 /// Whether the command line carries the `Store` keyword, so a click on a pool
@@ -61,6 +63,9 @@ pub enum Pool {
     Presets {
         feature: String,
     },
+    /// Every preset number as one multi-type pool: one tile holds every
+    /// feature pool stored at that number.
+    AllPresets,
     Sequences,
     Groups,
     Worlds,
@@ -72,7 +77,7 @@ impl Pool {
     /// The `PoolRow.kind` value of this pool.
     pub fn row_kind(&self) -> &'static str {
         match self {
-            Pool::Presets { .. } => "Preset",
+            Pool::Presets { .. } | Pool::AllPresets => "Preset",
             Pool::Sequences => "Sequence",
             Pool::Groups => "Group",
             Pool::Worlds => "World",
@@ -85,6 +90,7 @@ impl Pool {
     pub fn title(&self) -> &str {
         match self {
             Pool::Presets { feature } => feature,
+            Pool::AllPresets => "Presets",
             Pool::Sequences => "Sequences",
             Pool::Groups => "Groups",
             Pool::Worlds => "Worlds",
@@ -115,6 +121,7 @@ impl Pool {
         let number = row.number;
         match self {
             Pool::Presets { feature } => format!("At Preset {feature} {number}"),
+            Pool::AllPresets => format!("At Preset {number}"),
             Pool::Sequences => format!("Sequence {number} Select"),
             Pool::Groups => format!("Group {number}"),
             Pool::Worlds => {
@@ -141,18 +148,12 @@ impl Pool {
         }
     }
 
-    /// The small line above the pool name in a band header: `Preset 4` when
-    /// this pool is the fourth of `preset_pools` (the pools in band order),
-    /// `Data Pool` for the rest.
-    pub fn caption(&self, preset_pools: &[String]) -> String {
+    /// The small line above the pool name in a band header: `Preset Pool` for
+    /// the multi-type Presets band, `Data Pool` for the rest.
+    pub fn caption(&self) -> String {
         match self {
-            Pool::Presets { .. } => match preset_pools
-                .iter()
-                .position(|pool| pool.eq_ignore_ascii_case(self.title()))
-            {
-                Some(index) => format!("Preset {}", index + 1),
-                None => "Preset".to_string(),
-            },
+            Pool::Presets { .. } => "Preset".to_string(),
+            Pool::AllPresets => "Preset Pool".to_string(),
             _ => "Data Pool".to_string(),
         }
     }
@@ -161,6 +162,7 @@ impl Pool {
     pub fn delete_command(&self, number: u16) -> String {
         match self {
             Pool::Presets { feature } => delete_command("Preset", number, feature),
+            Pool::AllPresets => delete_command("Preset", number, ""),
             _ => delete_command(self.row_kind(), number, ""),
         }
     }
@@ -184,6 +186,7 @@ impl Pool {
         };
         match self {
             Pool::Presets { feature } => Ok(format!("Store Preset {feature} {number}{named}")),
+            Pool::AllPresets => Ok(format!("Store Preset {number}{named}")),
             Pool::Groups => Ok(format!("Store Group {number}{named}")),
             Pool::Worlds => Ok(format!("Store World {number}{named}")),
             Pool::Effects => Ok(format!("Store Effect {number}{named}")),
@@ -260,54 +263,40 @@ pub fn preset_window_feature(kind: WindowKind, encoder_tab: EncoderTab) -> Optio
     }
 }
 
-/// Whether this window shows one bare preset pool grid (one type, no band
-/// header): the eight feature windows and `Dynamic`.
-pub fn is_preset_pool_window(kind: WindowKind) -> bool {
-    matches!(
-        kind,
-        WindowKind::Dimmer
-            | WindowKind::Position
-            | WindowKind::Gobo
-            | WindowKind::Color
-            | WindowKind::Beam
-            | WindowKind::Focus
-            | WindowKind::Control
-            | WindowKind::Shapers
-            | WindowKind::Dynamic
-    )
+/// Whether this window shows one pool as a single bare grid (no bands): the
+/// eight feature preset windows, `Dynamic`, `Presets`, Groups, Worlds,
+/// Filters and Effects.
+pub fn is_pool_grid_window(kind: WindowKind) -> bool {
+    preset_window_feature(kind, EncoderTab::Dimmer).is_some()
+        || matches!(
+            kind,
+            WindowKind::Presets
+                | WindowKind::Groups
+                | WindowKind::Worlds
+                | WindowKind::Filters
+                | WindowKind::Effects
+        )
 }
 
-/// The pool bands a window shows. A one-type preset window shows only its own
-/// preset pool; `Presets` stacks every preset pool; the Pools window stacks
-/// every pool, presets first, then sequences, groups, worlds, filters and
-/// effects; Groups, Worlds, Filters and Effects show their own pool. Any other
+/// The pool bands a window shows. A single-pool window (`Dimmer` … `Shapers`,
+/// `Dynamic`, `Presets`, Groups, Worlds, Filters and Effects) shows exactly
+/// one pool as one bare grid; the Pools window stacks the multi-type preset
+/// pool first, then sequences, groups, worlds, filters and effects. Any other
 /// window kind has no pool bands.
-pub fn pool_bands(
-    kind: WindowKind,
-    known: &[String],
-    pools: &[PoolRow],
-    encoder_tab: EncoderTab,
-) -> Vec<Pool> {
+pub fn pool_bands(kind: WindowKind, encoder_tab: EncoderTab) -> Vec<Pool> {
     if let Some(feature) = preset_window_feature(kind, encoder_tab) {
         return vec![Pool::Presets { feature }];
     }
-    let presets = || {
-        preset_features(known, pools)
-            .into_iter()
-            .map(|feature| Pool::Presets { feature })
-    };
-    let data = || {
-        [
+    match kind {
+        WindowKind::Pools => vec![
+            Pool::AllPresets,
             Pool::Sequences,
             Pool::Groups,
             Pool::Worlds,
             Pool::Filters,
             Pool::Effects,
-        ]
-    };
-    match kind {
-        WindowKind::Pools => presets().chain(data()).collect(),
-        WindowKind::Presets => presets().collect(),
+        ],
+        WindowKind::Presets => vec![Pool::AllPresets],
         WindowKind::Groups => vec![Pool::Groups],
         WindowKind::Worlds => vec![Pool::Worlds],
         WindowKind::Filters => vec![Pool::Filters],
@@ -324,9 +313,9 @@ pub fn pool_cell(screen_width: f32, screen_height: f32) -> (f32, f32) {
     )
 }
 
-/// One tile of the fixed preset grid relative to the grid's top-left corner:
+/// One tile of a pool grid relative to the grid's top-left corner:
 /// `(x, y, width, height)`. The pitch is one background grid cell and the tile
-/// is inset by half the seam, so resizing the window never moves a tile.
+/// is inset by half the seam.
 pub fn grid_tile(column: usize, row: usize, cell: (f32, f32)) -> (f32, f32, f32, f32) {
     let inset = POOL_GRID_GAP / 2.0;
     (
@@ -337,13 +326,199 @@ pub fn grid_tile(column: usize, row: usize, cell: (f32, f32)) -> (f32, f32, f32,
     )
 }
 
-/// The tile rows a band shows: every row that holds a stored object, plus one
-/// row of empty tiles beyond it, and at least two rows for an empty pool so
-/// there is always a dark tile to store into.
+/// How many whole pool cells fit in a viewport of `width` × `height` at the
+/// workspace background grid pitch. At least one column and one row fit.
+pub fn fitted_cells(width: f32, height: f32, cell: (f32, f32)) -> (usize, usize) {
+    let columns = ((width.max(0.0) + 0.01) / cell.0.max(1.0)).floor().max(1.0) as usize;
+    let rows = ((height.max(0.0) + 0.01) / cell.1.max(1.0))
+        .floor()
+        .max(1.0) as usize;
+    (columns, rows)
+}
+
+/// The layout of one pool window's grid.
+///
+/// The window shows the cells that fit its current size. With two rows or
+/// more the tiles reflow into `columns` columns and as many rows as the slots
+/// need, scrolling down only: numbers run 1, 2, 3 … across each row and
+/// continue on the next. A window one cell tall is a single endless row that
+/// scrolls across only, so its order never breaks. A resize recalculates the
+/// columns and rows and the tiles re-fit the grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PoolGrid {
+    /// Whole cells across the window.
+    pub columns: usize,
+    /// Whole cells down the window.
+    pub rows: usize,
+    /// One row tall: a single endless row that scrolls horizontally.
+    pub single_row: bool,
+    /// Scrollable content size in points.
+    pub content: (f32, f32),
+    /// Visible grid area in points: `columns` cells across and `rows` down.
+    pub area: (f32, f32),
+}
+
+impl PoolGrid {
+    /// Fit the grid to a window viewport of `width` × `height` points.
+    pub fn fit(width: f32, height: f32, cell: (f32, f32)) -> Self {
+        let (columns, rows) = fitted_cells(width, height, cell);
+        let single_row = rows == 1;
+        let area = (columns as f32 * cell.0, rows as f32 * cell.1);
+        let content = if single_row {
+            (POOL_SLOTS as f32 * cell.0, area.1)
+        } else {
+            let total_rows = POOL_SLOTS.div_ceil(columns);
+            (area.0, total_rows as f32 * cell.1)
+        };
+        Self {
+            columns,
+            rows,
+            single_row,
+            content,
+            area,
+        }
+    }
+
+    /// The tile number at `column` in `row`, or `None` past the last slot.
+    pub fn number(&self, column: usize, row: usize) -> Option<u16> {
+        if self.single_row {
+            if row != 0 || column >= POOL_SLOTS {
+                return None;
+            }
+            return u16::try_from(column + 1).ok();
+        }
+        if column >= self.columns {
+            return None;
+        }
+        let index = row.checked_mul(self.columns)?.checked_add(column + 1)?;
+        if index > POOL_SLOTS {
+            return None;
+        }
+        u16::try_from(index).ok()
+    }
+
+    /// The rows that intersect the content viewport `min_y..max_y`.
+    pub fn visible_rows(&self, min_y: f32, max_y: f32, cell_height: f32) -> (usize, usize) {
+        if self.single_row {
+            return (0, 1);
+        }
+        let cell_height = cell_height.max(1.0);
+        let total_rows = POOL_SLOTS.div_ceil(self.columns);
+        let first = ((min_y.max(0.0) / cell_height).floor() as usize).min(total_rows);
+        let last = ((((max_y - 0.01).max(0.0)) / cell_height).ceil() as usize).min(total_rows);
+        (first, last.max(first))
+    }
+
+    /// The columns that intersect the content viewport `min_x..max_x`. Only
+    /// the single-row grid scrolls across; a multi-row grid shows all its
+    /// columns at once.
+    pub fn visible_columns(&self, min_x: f32, max_x: f32, cell_width: f32) -> (usize, usize) {
+        if !self.single_row {
+            return (0, self.columns);
+        }
+        let cell_width = cell_width.max(1.0);
+        let first = ((min_x.max(0.0) / cell_width).floor() as usize).min(POOL_SLOTS);
+        let last = ((((max_x - 0.01).max(0.0)) / cell_width).ceil() as usize).min(POOL_SLOTS);
+        (first, last.max(first))
+    }
+}
+
+/// The tile rows a Pools-window band shows: every row that holds a stored
+/// object, plus one row of empty tiles beyond it, and at least two rows for an
+/// empty pool so there is always a dark tile to store into.
 pub fn band_rows(highest: u16, columns: usize) -> usize {
     let columns = columns.max(1);
     let used = usize::from(highest).div_ceil(columns);
     (used + 1).max(2)
+}
+
+/// The object shown in one tile of a pool. A typed pool has at most one row
+/// whose number is the slot. `AllPresets` combines every feature pool stored
+/// at that number into one tile row: the label joins the stored names and the
+/// detail lists the feature pools.
+pub fn tile_row(pool: &Pool, pools: &[PoolRow], number: u16) -> Option<PoolRow> {
+    let matching: Vec<&PoolRow> = pools
+        .iter()
+        .filter(|row| row.number == number && pool.contains(row))
+        .collect();
+    let first = *matching.first()?;
+    if !matches!(pool, Pool::AllPresets) {
+        return Some(first.clone());
+    }
+    Some(combined_preset_row(&matching, number))
+}
+
+/// One tile row for a multi-type preset number: its feature pools in desk
+/// order, their stored names (or `-` when none has a name) and the features.
+fn combined_preset_row(rows: &[&PoolRow], number: u16) -> PoolRow {
+    let mut ordered: Vec<&PoolRow> = rows.to_vec();
+    ordered.sort_by(|left, right| {
+        let rank = |feature: &str| {
+            PRESET_POOLS
+                .iter()
+                .position(|pool| pool.eq_ignore_ascii_case(feature))
+                .unwrap_or(PRESET_POOLS.len())
+        };
+        rank(&left.detail)
+            .cmp(&rank(&right.detail))
+            .then_with(|| left.detail.to_lowercase().cmp(&right.detail.to_lowercase()))
+            .then(left.number.cmp(&right.number))
+    });
+    let mut names: Vec<String> = Vec::new();
+    let mut features: Vec<String> = Vec::new();
+    for row in ordered {
+        let feature = row.detail.trim();
+        if !feature.is_empty() && !features.iter().any(|f| f.eq_ignore_ascii_case(feature)) {
+            features.push(feature.to_string());
+        }
+        if let Some(name) = stored_name(row) {
+            if !names.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    PoolRow {
+        kind: "Preset".into(),
+        number,
+        name: if names.is_empty() {
+            "-".to_string()
+        } else {
+            names.join(" / ")
+        },
+        detail: features.join(", "),
+        active: false,
+    }
+}
+
+/// The row the Store and Delete dialogs see. For `AllPresets` a name is kept
+/// only when every feature entry at that number has the same non-empty name;
+/// otherwise the row is nameless, so a combined tile label (`Warm / Sunset`)
+/// is never treated as the stored name.
+pub fn dialog_row(pool: &Pool, row: &PoolRow, pools: &[PoolRow]) -> PoolRow {
+    let mut row = row.clone();
+    if matches!(pool, Pool::AllPresets) && shared_preset_name(pools, row.number).is_none() {
+        row.name = "-".to_string();
+    }
+    row
+}
+
+/// The one non-empty name shared by every feature entry at a preset number,
+/// or `None` when the entries are unnamed or their names differ.
+pub fn shared_preset_name(pools: &[PoolRow], number: u16) -> Option<String> {
+    let rows: Vec<&PoolRow> = pools
+        .iter()
+        .filter(|row| row.kind == "Preset" && row.number == number)
+        .collect();
+    let first = stored_name(rows.first()?)?;
+    if rows
+        .iter()
+        .skip(1)
+        .all(|row| stored_name(row).is_some_and(|other| other.eq_ignore_ascii_case(first)))
+    {
+        Some(first.to_string())
+    } else {
+        None
+    }
 }
 
 /// The stored name of a pool object, or `None` when it has none. The pool
@@ -388,6 +563,7 @@ pub fn object_label(pool: &Pool, row: Option<&PoolRow>, number: u16) -> String {
 fn recall_hint(pool: &Pool, active: bool) -> &'static str {
     match pool {
         Pool::Presets { .. } => "Click to apply this preset to the programmer",
+        Pool::AllPresets => "Click to apply every value stored in this preset to the programmer",
         Pool::Sequences => "Click to make this the active sequence",
         Pool::Groups => "Click to select this group",
         Pool::Worlds => {
@@ -477,10 +653,20 @@ pub fn store_note(pool: &Pool, existing: bool) -> String {
                 .to_string()
         };
     }
+    if matches!(pool, Pool::AllPresets) {
+        let what =
+            "Stores every value in the programmer for the selection across its feature pools.";
+        return if existing {
+            format!("{what} The stored preset is replaced.")
+        } else {
+            what.to_string()
+        };
+    }
     let what = match pool {
         Pool::Presets { feature } => {
             format!("Stores the {feature} values in the programmer for the selection.")
         }
+        Pool::AllPresets => unreachable!("handled above"),
         Pool::Groups => "Stores the currently selected fixtures as a group.".to_string(),
         Pool::Worlds => "Stores the currently selected fixtures as a world.".to_string(),
         Pool::Filters => "Allows the selected feature pools.".to_string(),
@@ -521,29 +707,31 @@ mod tests {
     }
 
     #[test]
-    fn the_presets_window_shows_the_eight_desk_pools_then_any_other() {
+    fn the_desk_pools_come_first_then_any_other_alphabetically() {
         let known = vec!["Beam".to_string(), "Custom".to_string()];
         let pools = vec![row("Preset", 1, "A", "Macro")];
         let features = preset_features(&known, &pools);
         assert_eq!(&features[..8], PRESET_POOLS);
         assert_eq!(&features[8..], ["Custom", "Macro"]);
+    }
 
-        let bands = pool_bands(WindowKind::Presets, &known, &pools, EncoderTab::Dimmer);
-        assert_eq!(bands.len(), 10);
-        assert_eq!(bands[3], color());
-        assert!(bands
-            .iter()
-            .all(|band| matches!(band, Pool::Presets { .. })));
+    #[test]
+    fn the_presets_window_is_one_multi_type_pool_grid_without_bands() {
+        assert_eq!(
+            pool_bands(WindowKind::Presets, EncoderTab::Dimmer),
+            [Pool::AllPresets],
+            "the Presets window is one bare grid, not a stack of feature bands"
+        );
+        assert!(is_pool_grid_window(WindowKind::Presets));
     }
 
     #[test]
     fn the_pools_window_stacks_presets_first_then_the_data_pools() {
-        let bands = pool_bands(WindowKind::Pools, &[], &[], EncoderTab::Dimmer);
-        assert_eq!(bands.len(), 13);
-        assert_eq!(bands[3], color());
+        let bands = pool_bands(WindowKind::Pools, EncoderTab::Dimmer);
         assert_eq!(
-            &bands[8..],
+            bands,
             [
+                Pool::AllPresets,
                 Pool::Sequences,
                 Pool::Groups,
                 Pool::Worlds,
@@ -552,14 +740,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            pool_bands(WindowKind::Groups, &[], &[], EncoderTab::Dimmer),
+            pool_bands(WindowKind::Groups, EncoderTab::Dimmer),
             [Pool::Groups]
         );
         assert_eq!(
-            pool_bands(WindowKind::Effects, &[], &[], EncoderTab::Dimmer),
+            pool_bands(WindowKind::Effects, EncoderTab::Dimmer),
             [Pool::Effects]
         );
-        assert!(pool_bands(WindowKind::Status, &[], &[], EncoderTab::Dimmer).is_empty());
+        assert!(pool_bands(WindowKind::Status, EncoderTab::Dimmer).is_empty());
+        assert!(!is_pool_grid_window(WindowKind::Pools));
     }
 
     #[test]
@@ -574,25 +763,34 @@ mod tests {
             (WindowKind::Control, "Control"),
             (WindowKind::Shapers, "Shapers"),
         ] {
-            assert!(is_preset_pool_window(kind));
+            assert!(is_pool_grid_window(kind));
             assert_eq!(
-                pool_bands(kind, &[], &[], EncoderTab::Color),
+                pool_bands(kind, EncoderTab::Color),
                 [Pool::Presets {
                     feature: feature.into()
                 }],
                 "{kind:?} shows only its own feature pool"
             );
         }
-        assert!(is_preset_pool_window(WindowKind::Dynamic));
+        assert!(is_pool_grid_window(WindowKind::Dynamic));
         assert_eq!(
-            pool_bands(WindowKind::Dynamic, &[], &[], EncoderTab::Gobo),
+            pool_bands(WindowKind::Dynamic, EncoderTab::Gobo),
             [Pool::Presets {
                 feature: "Gobo".into()
             }],
             "Dynamic follows the Encoder Bar tab"
         );
-        assert!(!is_preset_pool_window(WindowKind::Presets));
-        assert!(!is_preset_pool_window(WindowKind::Pools));
+        for kind in [
+            WindowKind::Presets,
+            WindowKind::Groups,
+            WindowKind::Worlds,
+            WindowKind::Filters,
+            WindowKind::Effects,
+        ] {
+            assert!(is_pool_grid_window(kind), "{kind:?} is one bare pool grid");
+        }
+        assert!(!is_pool_grid_window(WindowKind::Pools));
+        assert!(!is_pool_grid_window(WindowKind::SequenceSheet));
     }
 
     #[test]
@@ -608,6 +806,7 @@ mod tests {
     fn a_row_belongs_to_its_own_pool_only() {
         let preset = row("Preset", 2, "Warm", "color");
         assert!(color().contains(&preset));
+        assert!(Pool::AllPresets.contains(&preset));
         assert!(!Pool::Groups.contains(&preset));
         assert!(!Pool::Presets {
             feature: "Dimmer".into()
@@ -616,13 +815,50 @@ mod tests {
         let group = row("Group", 1, "All", "1 Thru 4");
         assert!(Pool::Groups.contains(&group));
         assert!(!color().contains(&group));
+        assert!(!Pool::AllPresets.contains(&group));
     }
 
     #[test]
-    fn one_type_window_tiles_fill_the_background_grid_cells() {
+    fn a_multi_type_preset_tile_combines_every_feature_at_its_number() {
+        let pools = [
+            row("Preset", 1, "Look", "Color"),
+            row("Preset", 1, "Look", "Dimmer"),
+            row("Preset", 2, "Solo", "Position"),
+        ];
+        let one = tile_row(&Pool::AllPresets, &pools, 1).expect("Preset 1 holds two pools");
+        assert_eq!(one.name, "Look");
+        assert_eq!(one.detail, "Dimmer, Color", "features in desk order");
+        assert_eq!(tile_label(&Pool::AllPresets, &one), "Look");
+        assert_eq!(Pool::AllPresets.recall_command(&one), "At Preset 1");
+        assert_eq!(
+            object_label(&Pool::AllPresets, Some(&one), 1),
+            "Preset 1 \"Look\""
+        );
+        assert_eq!(
+            tile_row(&Pool::AllPresets, &pools, 3).map(|row| tile_label(&Pool::AllPresets, &row)),
+            None,
+            "an empty slot holds no preset"
+        );
+        let typed = tile_row(&color(), &pools, 1).expect("the typed Color pool sees only Color");
+        assert_eq!(typed.name, "Look");
+        assert_eq!(tile_label(&color(), &typed), "Look");
+        assert_eq!(tile_row(&color(), &pools, 2), None);
+        let unnamed = tile_row(
+            &Pool::AllPresets,
+            &[
+                row("Preset", 4, "-", "Color"),
+                row("Preset", 4, "-", "Dimmer"),
+            ],
+            4,
+        )
+        .expect("Preset 4 exists");
+        assert_eq!(tile_label(&Pool::AllPresets, &unnamed), "Preset 4");
+    }
+
+    #[test]
+    fn pool_tiles_fill_the_background_grid_cells() {
         let cell = pool_cell(1200.0, 800.0);
         assert_eq!(cell, (100.0, 100.0));
-        assert_eq!(POOL_COLUMNS, 12, "one column per background grid column");
         let (x, y, width, height) = grid_tile(0, 0, cell);
         assert!((x - POOL_GRID_GAP / 2.0).abs() < 0.01);
         assert!((y - POOL_GRID_GAP / 2.0).abs() < 0.01);
@@ -643,6 +879,53 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_grid_fits_the_cells_that_fit_the_window_and_reflows_on_resize() {
+        let cell = (100.0, 100.0);
+        assert_eq!(fitted_cells(399.0, 599.0, cell), (3, 5));
+        assert_eq!(fitted_cells(20.0, 20.0, cell), (1, 1));
+
+        // 3 wide by 5 tall: 1-3 on the top row, then 4-6, 7-9, 10-12, 13-15.
+        let grid = PoolGrid::fit(320.0, 500.0, cell);
+        assert_eq!((grid.columns, grid.rows), (3, 5));
+        assert!(!grid.single_row);
+        assert_eq!(grid.area, (300.0, 500.0));
+        assert_eq!(grid.number(0, 0), Some(1));
+        assert_eq!(grid.number(2, 0), Some(3));
+        assert_eq!(grid.number(0, 1), Some(4));
+        assert_eq!(grid.number(2, 4), Some(15));
+        assert_eq!(grid.number(0, 5), Some(16), "the grid continues below");
+        assert_eq!(grid.number(3, 0), None);
+        let total_rows = POOL_SLOTS.div_ceil(3);
+        assert_eq!(grid.number(2, total_rows - 1), Some(u16::MAX));
+        assert_eq!(grid.number(0, total_rows), None, "no slot past u16::MAX");
+        assert!((grid.content.1 - total_rows as f32 * cell.1).abs() < 0.5);
+        assert_eq!(
+            grid.visible_rows(0.0, 500.0, cell.1),
+            (0, 5),
+            "at rest exactly the fitted rows show"
+        );
+
+        // A resize to 5 wide reflows the same numbers into wider rows.
+        let wide = PoolGrid::fit(520.0, 500.0, cell);
+        assert_eq!((wide.columns, wide.rows), (5, 5));
+        assert_eq!(wide.number(4, 0), Some(5));
+        assert_eq!(wide.number(0, 1), Some(6));
+        assert_eq!(wide.area, (500.0, 500.0));
+
+        // One cell tall: a single endless row that scrolls across only.
+        let row_grid = PoolGrid::fit(320.0, 100.0, cell);
+        assert_eq!((row_grid.columns, row_grid.rows), (3, 1));
+        assert!(row_grid.single_row);
+        assert_eq!(row_grid.number(0, 0), Some(1));
+        assert_eq!(row_grid.number(2, 0), Some(3));
+        assert_eq!(row_grid.number(3, 0), Some(4));
+        assert_eq!(row_grid.number(POOL_SLOTS - 1, 0), Some(u16::MAX));
+        assert_eq!(row_grid.number(POOL_SLOTS, 0), None);
+        assert!((row_grid.content.0 - POOL_SLOTS as f32 * cell.0).abs() < 1.0);
+        assert_eq!(row_grid.visible_columns(0.0, 300.0, cell.0), (0, 3));
+    }
+
+    #[test]
     fn a_band_always_leaves_a_dark_row_to_store_into() {
         assert_eq!(band_rows(0, 5), 2, "an empty pool shows two rows");
         assert_eq!(
@@ -655,14 +938,10 @@ mod tests {
         assert_eq!(band_rows(11, 5), 4);
         assert_eq!(band_rows(0, 1), 2);
         assert_eq!(band_rows(3, 1), 4);
-        assert_eq!(band_rows(0, POOL_COLUMNS), 2);
-        assert_eq!(
-            band_rows(12, POOL_COLUMNS),
-            2,
-            "12 objects fill the fixed grid row"
-        );
-        assert_eq!(band_rows(13, POOL_COLUMNS), 3);
-        assert_eq!(band_rows(25, POOL_COLUMNS), 4);
+        assert_eq!(band_rows(0, 12), 2);
+        assert_eq!(band_rows(12, 12), 2, "12 objects fill one row of the band");
+        assert_eq!(band_rows(13, 12), 3);
+        assert_eq!(band_rows(25, 12), 4);
     }
 
     #[test]
@@ -734,12 +1013,26 @@ mod tests {
             Pool::Sequences.store_command(1, "", &[]).unwrap(),
             "Store Cue 1 Sequence 1"
         );
+        assert_eq!(
+            Pool::AllPresets.store_command(1, "Look", &[]).unwrap(),
+            "Store Preset 1 \"Look\""
+        );
+        assert_eq!(
+            Pool::AllPresets.store_command(4, "", &[]).unwrap(),
+            "Store Preset 4",
+            "an empty name keeps the stored multi-type preset name"
+        );
     }
 
     #[test]
     fn recall_commands_cover_every_pool() {
         let warm = row("Preset", 3, "Warm", "Color");
         assert_eq!(color().recall_command(&warm), "At Preset Color 3");
+        assert_eq!(
+            Pool::AllPresets.recall_command(&warm),
+            "At Preset 3",
+            "the Presets pool applies every feature stored at the number"
+        );
         let sequence = row("Sequence", 4, "-", "2 cues");
         assert_eq!(
             Pool::Sequences.recall_command(&sequence),
@@ -776,6 +1069,7 @@ mod tests {
     #[test]
     fn delete_commands_cover_every_pool_but_sequences() {
         assert_eq!(color().delete_command(3), "Delete Preset Color 3");
+        assert_eq!(Pool::AllPresets.delete_command(3), "Delete Preset 3");
         assert_eq!(Pool::Groups.delete_command(1), "Delete Group 1");
         assert_eq!(Pool::Worlds.delete_command(2), "Delete World 2");
         assert_eq!(Pool::Filters.delete_command(2), "Delete Filter 2");
@@ -785,17 +1079,10 @@ mod tests {
     }
 
     #[test]
-    fn captions_number_the_preset_pools_in_desk_order() {
-        let presets: Vec<String> = PRESET_POOLS.iter().map(|name| name.to_string()).collect();
-        assert_eq!(color().caption(&presets), "Preset 4");
-        assert_eq!(
-            Pool::Presets {
-                feature: "Dimmer".into()
-            }
-            .caption(&presets),
-            "Preset 1"
-        );
-        assert_eq!(Pool::Groups.caption(&presets), "Data Pool");
+    fn captions_name_the_multi_type_preset_and_data_bands() {
+        assert_eq!(color().caption(), "Preset");
+        assert_eq!(Pool::AllPresets.caption(), "Preset Pool");
+        assert_eq!(Pool::Groups.caption(), "Data Pool");
     }
 
     #[test]
@@ -867,5 +1154,50 @@ mod tests {
         assert!(fresh.contains("cue's name"), "{fresh}");
         let update = store_note(&Pool::Sequences, true);
         assert!(update.contains("the programmer into cue 1"), "{update}");
+
+        let look_rows = [
+            row("Preset", 1, "Look", "Color"),
+            row("Preset", 1, "Look", "Dimmer"),
+        ];
+        let look = tile_row(&Pool::AllPresets, &look_rows, 1).unwrap();
+        let hint = tile_tooltip(&Pool::AllPresets, Some(&look), 1, false, false);
+        assert!(hint.contains("Preset 1 \"Look\""), "{hint}");
+        assert!(hint.contains("Dimmer, Color"), "{hint}");
+        assert!(hint.contains("every value stored in this preset"), "{hint}");
+        assert!(store_note(&Pool::AllPresets, false).contains("every value in the programmer"));
+        assert!(store_note(&Pool::AllPresets, true).contains("preset is replaced"));
+        let empty = tile_tooltip(&Pool::AllPresets, None, 7, false, false);
+        assert!(empty.contains("Preset 7 · empty"), "{empty}");
+
+        let shared = [
+            row("Preset", 1, "Look", "Dimmer"),
+            row("Preset", 1, "Look", "Color"),
+        ];
+        assert_eq!(shared_preset_name(&shared, 1).as_deref(), Some("Look"));
+        let mixed = [
+            row("Preset", 1, "Warm", "Dimmer"),
+            row("Preset", 1, "Sunset", "Color"),
+        ];
+        assert_eq!(shared_preset_name(&mixed, 1), None);
+        let combined = tile_row(&Pool::AllPresets, &mixed, 1).unwrap();
+        assert_eq!(combined.name, "Warm / Sunset");
+        let dialog = dialog_row(&Pool::AllPresets, &combined, &mixed);
+        assert_eq!(stored_name(&dialog), None, "a combined label is not a name");
+        let one_named = [
+            row("Preset", 1, "Warm", "Dimmer"),
+            row("Preset", 1, "-", "Color"),
+        ];
+        assert_eq!(shared_preset_name(&one_named, 1), None);
+        let combined_shared = tile_row(&Pool::AllPresets, &shared, 1).unwrap();
+        assert_eq!(
+            stored_name(&dialog_row(&Pool::AllPresets, &combined_shared, &shared)),
+            Some("Look")
+        );
+        let warm = [row("Preset", 2, "Warm", "Color")];
+        let combined_warm = tile_row(&Pool::AllPresets, &warm, 2).unwrap();
+        assert_eq!(
+            stored_name(&dialog_row(&Pool::AllPresets, &combined_warm, &warm)),
+            Some("Warm")
+        );
     }
 }

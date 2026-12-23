@@ -42,7 +42,12 @@ pub fn fader_command(executor: u16, position: f64) -> String {
 /// The command that removes a pool entry.
 pub fn delete_command(kind: &str, number: u16, detail: &str) -> String {
     if kind == "Preset" {
-        format!("Delete Preset {detail} {number}")
+        let detail = detail.trim();
+        if detail.is_empty() {
+            format!("Delete Preset {number}")
+        } else {
+            format!("Delete Preset {detail} {number}")
+        }
     } else {
         format!("Delete {kind} {number}")
     }
@@ -245,6 +250,11 @@ mod tests {
         assert_eq!(
             delete_command("Preset", 2, "Color"),
             "Delete Preset Color 2"
+        );
+        assert_eq!(
+            delete_command("Preset", 2, ""),
+            "Delete Preset 2",
+            "a multi-type preset is deleted by number"
         );
         assert_eq!(delete_command("Group", 2, ""), "Delete Group 2");
         assert_eq!(delete_command("Effect", 1, ""), "Delete Effect 1");

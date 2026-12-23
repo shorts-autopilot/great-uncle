@@ -8,26 +8,41 @@ All notable changes to OpenLight are recorded here. The format follows
 
 ### Added
 
-- **One-type preset windows, Dynamic pool and grid-aligned pool tiles.** The
-  Add Window picker gains a **Presets** tab holding Dimmer, Position, Gobo,
-  Color, Beam, Focus, Control, Shapers, Presets and Dynamic. Each feature
-  window shows only its own preset pool as a bare grid of tiles whose pitch
-  matches the 12 × 8 workspace background grid (one tile per cell, a thin
-  two-point seam, fixed 12 columns); resizing keeps every tile in place and
-  reveals more of the grid, and the old programmer message line is gone from
-  every pool window. **Dynamic** follows the selected Encoder Bar tab, which is
-  now desk state shared by every Encoder Bar window, and its title bar names
-  the pool it shows. The **Presets** window keeps every preset pool stacked as
-  bands on the same grid tiles, and Pools, Groups, Worlds, Filters and Effects
-  keep their bands with the same clip-not-reflow grid and no programmer
-  message line. Storing into a specific value preset already captures only that pool's
-  values; an engine test now proves other pools in the programmer are ignored.
-  Show and desk formats are unchanged.
+- **One-type preset windows, multi-type Presets pool, Dynamic pool and endless
+  grid-aligned pool tiles.** The Add Window picker gains a **Presets** tab
+  holding Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers,
+  Presets and Dynamic. Each feature window shows only its own preset pool as a
+  bare grid of tiles whose pitch matches the 12 × 8 workspace background grid
+  (one tile per cell, a thin two-point seam). **Dynamic** follows the selected
+  Encoder Bar tab, which is now desk state shared by every Encoder Bar window,
+  and its title bar names the pool it shows. The **Presets** window is one
+  multi-type pool with no feature bands: one preset number holds several value
+  types in one tile, labelled with its stored name, and the Pools window
+  shows that Presets band first. The engine adds `Store Preset <n> ["name"]`
+  (stores every feature pool with programmer values at that number),
+  `At Preset <n>` (applies them all) and `Delete Preset <n>` (deletes them
+  all); the typed forms are unchanged, and a typed preset store still captures
+  only that pool's values (covered by an engine test); re-storing a multi-type
+  preset replaces its whole set of feature pools, and mixed feature names are
+  neither prefilled as one name nor shown as one in the delete question. Every
+  single-pool window — typed presets, Presets, Dynamic, Groups, Worlds,
+  Filters and Effects — is a bare grid with no separate title bar, band header
+  or programmer message line: its tiles fill the window's whole grid footprint
+  aligned to the workspace base grid (a 3-wide, 5-tall window shows 3 columns
+  of 5 rows), with the title, drag strip and close `×` as a compact overlay on
+  the top row. The grid is endless and dynamic: it fits the cells to the
+  window size, reflows rows on resize, scrolls down except when one cell tall
+  (minimum 2 × 1; one endless row scrolling across), hides its scroll bars,
+  and re-fits the cells and returns to the first slot when a window is added or
+  resized. The Pools window keeps stacked bands (Presets first, then
+  Sequences, Groups, Worlds, Filters and Effects) with hidden vertical scroll
+  bars and no programmer message line. Show and desk formats are unchanged.
 - **Data pools as tile grids with Store.** The Pools, Presets, Groups, Worlds,
-  Filters and Effects windows are now grids of square tiles, one band per pool:
-  a slot that holds an object is a lighter tile with the object's name, and an
-  empty slot is dark and blank apart from its small slot number. Each band
-  keeps a full empty row beyond its last stored object. Clicking an object tile
+  Filters and Effects windows are now grids of square tiles, stacked as bands
+  in the Pools window and shown as a single bare pool grid in the other
+  windows: a slot that holds an object is a lighter tile with the object's
+  name, and an empty slot is dark and blank apart from its small slot number.
+  Each Pools band keeps a full empty row beyond its last stored object. Clicking an object tile
   recalls it (a preset applies to the programmer, a group selects, a world or
   filter switches on or off, an effect starts or stops, a sequence becomes the
   active sequence); right-clicking an occupied tile asks before running its

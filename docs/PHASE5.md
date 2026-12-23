@@ -692,39 +692,60 @@ required; headless pixel tests, not a viewed window, verify the image here.
 
 The Add Window picker has a **Presets** tab with one window per preset type —
 Dimmer, Position, Gobo, Color, Beam, Focus, Control and Shapers — plus
-**Presets** (every preset pool stacked as bands) and **Dynamic** (the pool of
-the Encoder Bar tab selected now; the selected tab is desk state shared by
-every Encoder Bar window). Every pool tile fills one cell of the 12 × 8
-workspace background grid (a thin 2-point seam between tiles) and sits on a
-fixed 12-column grid that the window clips, so resizing any pool window keeps
-every tile in place and just shows more of the grid. A one-type preset window
-is a bare grid with no band header and no programmer message line. Each grid
-keeps a full empty row beyond its last stored preset and at least two rows for
-an empty pool. A slot that holds an object is a lighter tile with the object's
-name; an empty slot is dark and blank apart from its small slot number.
+**Presets** and **Dynamic** (the pool of the Encoder Bar tab selected now; the
+selected tab is desk state shared by every Encoder Bar window). Every typed
+preset window shows one feature pool and **Dynamic** follows the selected tab.
+The **Presets** window is one multi-type pool: one preset number holds several
+value types in one tile, labelled with its stored name (or `Preset <n>`);
+clicking it runs `At Preset <n>` to apply every feature pool stored at that
+number, and a right-click asks before `Delete Preset <n>`. The engine adds
+these multi-type forms next to the typed ones: `Store Preset <n> ["name"]`
+stores every feature pool that has programmer values at number `<n>`,
+`At Preset <n>` applies them all, and `Delete Preset <n>` removes them all;
+`Store Preset <Feature> <n>`, `At Preset <Feature> <n>` and
+`Delete Preset <Feature> <n>` are unchanged.
 
-The Pools, Presets, Groups, Worlds, Filters and Effects windows stack bands,
-one band per pool, with a header block left of each grid and the same
-grid-aligned tiles: the Presets window stacks every preset feature pool
-(Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers, then other
-pools), and the Pools window stacks presets first, then Sequences, Groups,
-Worlds, Filters and Effects. Clicking an object tile runs
-its recall command through the model (a preset applies to the programmer, a
-group selects, a world or filter switches on or off, an effect starts or stops,
-a sequence becomes the active sequence), and right-clicking an occupied tile
-asks before running its `Delete` command.
+Every single-pool window — the typed preset windows, Presets, Dynamic, Groups,
+Worlds, Filters and Effects — is a bare grid with no separate title bar, band
+header or programmer message line: its tiles fill the window's whole grid
+footprint, aligned to the workspace background grid cells (one cell per tile,
+thin 2-point seam). A window 3 cells wide and 5 tall shows 3 columns of 5 rows,
+and the title, drag strip and close `×` are a compact overlay on its top row
+with the resize grip bottom-right. The grid is endless and dynamic: it shows
+the cells that fit the window's current size. With two or more rows, tiles
+reflow into the fitted columns (1-3 on the top row, 4-6 on the next, and so
+on) and scroll down through every slot; a window one cell tall (minimum 2 × 1)
+is one endless row that scrolls horizontally only. Scroll bars stay hidden, the
+wheel scrolls, and a window re-fits the cells and returns to its first slot
+when it is first added or resized. A slot that holds an object is a lighter
+tile with the object's name; an empty slot is dark and blank apart from its
+small slot number. A multi-type Presets tile with mixed feature names joins
+them with ` / `; its Store dialog starts with an empty name so an empty store
+keeps each feature's own name.
+
+The Pools window stacks bands: the multi-type **Presets** pool first (teal
+header captioned `Preset Pool`), then Sequences, Groups, Worlds, Filters and
+Effects, with a header block left of each pool's grid and the same
+background-grid tiles. Its bands reflow their columns to the window and scroll
+down with hidden scroll bars. Clicking an object tile runs its recall command
+through the model (a typed preset applies to the programmer, a multi-type
+preset applies every stored pool, a group selects, a world or filter switches
+on or off, an effect starts or stops, a sequence becomes the active sequence),
+and right-clicking an occupied tile asks before running its `Delete` command.
 
 There is no Store toggle: the command line is the switch. With `Store` in the
 command line, the next tile click opens a dialog that asks for the object's
 name (prefilled on an occupied tile): `Please` or Enter runs the pool's
-`Store` command — `Store Preset <Feature> <n> …` for a preset pool, `Store
-Group`, `Store World`, `Store Effect` with the engine defaults, `Store Filter`
-with the feature pools the fixture types declare as chips, or `Store Cue 1
+`Store` command — `Store Preset <Feature> <n> …` for a typed preset pool,
+`Store Preset <n> …` for a multi-type Presets tile, `Store Group`,
+`Store World`, `Store Effect` with the engine defaults, `Store Filter` with
+the feature pools the fixture types declare as chips, or `Store Cue 1
 "<name>" Sequence <n>` from a sequence tile (the field is `Cue 1 name`, so a
 new sequence appears with cue 1) — and the new or updated tile then shows the
-stored name. A preset store captures only the values of its own feature pool
-and ignores every other attribute in the programmer (covered by an engine
-test). A failed command keeps the dialog open with its error and keeps Store
+stored name. A typed preset store captures only the values of its own feature
+pool and ignores every other attribute in the programmer; a multi-type store
+captures each feature pool that has programmer values (both covered by engine
+tests). A failed command keeps the dialog open with its error and keeps Store
 in the command line; a successful store clears the command line, and Escape or
 Cancel closes the dialog and clears Store. Both dialogs share one modal
 scaffold (backdrop, centred position, focus-checked Enter), recall dispatch
@@ -732,7 +753,8 @@ sits on the `Pool` enum, and the engine's `Listings` gains `preset_pools`, the
 feature pools the loaded fixture types can fill; the desktop adds stored-preset
 pools and orders the bands. Show and desk formats are unchanged. The tile grid
 is headless and tested, and headless egui tests click real tiles and dialog
-buttons; the window has still not been viewed on a real display here.
+buttons, scroll endless rows and resize-reflow the fitted cells; the window
+has still not been viewed on a real display here.
 
 ## Presets and update clarity
 
@@ -740,7 +762,11 @@ Every lighting preset is now called a **Preset** everywhere: commands are
 `Store Preset`, `At Preset`, `Delete Preset`, `Preset`/`Presets`, and
 `Report Presets`; the show field and API use `Preset`/`presets`. Show format
 v17 writes `presets`, and a v16 or older show migrates its old preset-pool key
-on load. The retired pool name is gone from code, commands and docs.
+on load. The retired pool name is gone from code, commands and docs. The
+untyped forms `Store Preset <n> ["name"]`, `At Preset <n>` and
+`Delete Preset <n>` address one preset number across every feature pool; a
+number can now hold several typed `Preset` entries at once, and the typed
+commands keep their per-feature meaning.
 
 `Update Cue` reads the whole current programmer. The earlier design wording
 called these "touched attributes", but the desk has no separate touched-set

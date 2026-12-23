@@ -171,7 +171,7 @@ impl WindowKind {
             WindowKind::Playbacks => "Nine executor faders and the grand master",
             WindowKind::Pools => "Sequences, presets, groups, worlds, filters and effects",
             WindowKind::Position => "The Position preset pool",
-            WindowKind::Presets => "Every preset pool in one window",
+            WindowKind::Presets => "Presets with several value types in one pool",
             WindowKind::RunningPlaybacks => "Playbacks that are on stage",
             WindowKind::SequenceSheet => {
                 "Cues in the active sequence: No, Name, Trig, Fade, Delay, MIB"
@@ -214,36 +214,39 @@ impl WindowKind {
     }
 
     /// The smallest useful size, in grid cells. Panes clip or scroll their
-    /// content, so most shrink to two by two cells and the single-line command
-    /// and status panes to two by one. The Fixture Sheet and Sequence Sheet
+    /// content, so most shrink to two by two cells and the single-line command,
+    /// status and single-pool grid windows to two by one (a pool window one
+    /// cell tall becomes one endless row). The Fixture Sheet and Sequence Sheet
     /// keep four cells so their frozen columns leave a table column in view,
     /// and the Encoder Bar keeps four for its eight tabs.
     pub fn min_size(self) -> (u16, u16) {
         match self {
             WindowKind::FixtureSheet | WindowKind::EncoderBar | WindowKind::SequenceSheet => (4, 2),
-            WindowKind::CommandLine | WindowKind::RunningPlaybacks | WindowKind::Status => (2, 1),
-            WindowKind::ThreeD
+            WindowKind::CommandLine
+            | WindowKind::RunningPlaybacks
+            | WindowKind::Status
             | WindowKind::Beam
             | WindowKind::Color
             | WindowKind::Control
             | WindowKind::Dimmer
             | WindowKind::Dynamic
-            | WindowKind::Playbacks
-            | WindowKind::Pools
             | WindowKind::Position
             | WindowKind::Presets
             | WindowKind::Groups
             | WindowKind::Worlds
             | WindowKind::Filters
             | WindowKind::Effects
+            | WindowKind::Focus
+            | WindowKind::Gobo
+            | WindowKind::Shapers => (2, 1),
+            WindowKind::ThreeD
+            | WindowKind::Playbacks
+            | WindowKind::Pools
             | WindowKind::Timecode
             | WindowKind::CommandLineHistory
             | WindowKind::DmxSheet
             | WindowKind::Masters
-            | WindowKind::Patch
-            | WindowKind::Focus
-            | WindowKind::Gobo
-            | WindowKind::Shapers => (2, 2),
+            | WindowKind::Patch => (2, 2),
         }
     }
 }
