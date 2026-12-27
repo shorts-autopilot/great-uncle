@@ -112,13 +112,14 @@ non-positive or non-finite aperture, `default_focus` outside 0..=1, and unknown
 gobo IDs. GDTF wheel media stays out of scope; known GDTF set names map to the
 same pattern IDs and anything else falls back deterministically.
 
-`SHOW_VERSION` is 18 and `READABLE_VERSIONS` covers 1..=18. A v17 or older show
-loads with defaults; unknown embedded built-in Generic profiles are upgraded on
-load, and the library upgrades exact untouched legacy built-in files while
-leaving edited or imported profiles alone. Saving writes v18. **Both show v18
-and `.olft` v2 are one-way: an older build cannot read them. Make backups before
-downgrading.** The v17/v15 loaders, profile upgrade and `.olft` v1 loader are
-tested.
+`SHOW_VERSION` is 19 (v18 added these fields; v19 adds multi-type presets) and
+`READABLE_VERSIONS` covers 1..=19. A v17 or older show loads with defaults;
+unknown embedded built-in Generic profiles are upgraded on load, and the
+library upgrades exact untouched legacy built-in files while leaving edited or
+imported profiles alone. Saving writes the current version. **Both the current
+show format and `.olft` v2 are one-way: an older build cannot read them. Make
+backups before downgrading.** The v17/v15 loaders, profile upgrade and `.olft`
+v1 loader are tested.
 
 ### One stage for the sheet and the rig
 
@@ -348,9 +349,9 @@ snapshot cadence floors are unchanged.
 
 - **Display tuning is unverified.** Constants are headless-tested, but actual
   contrast, bloom-like roll-off and gobo readability need a real display.
-- **Format upgrades are one-way.** Show v18 and `.olft` v2 cannot be read by
-  older builds. Backups are required before downgrading; old loaders and
-  upgrades are tested.
+- **Format upgrades are one-way.** The current show format and `.olft` v2
+  cannot be read by older builds. Backups are required before downgrading; old
+  loaders and upgrades are tested.
 - **Very large rigs trade light-buffer sharpness for time.** At 4 096 fixtures
   the full-resolution solid floor, grid and bodies stay crisp and keep their
   base shading, while the floor surface-light and shaft buffers use coarse

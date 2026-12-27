@@ -34,7 +34,7 @@ use openlight_desktop::Model;
 use encoder::EncoderBarState;
 use input::InputDialog;
 use patch::PatchUi;
-use pools::{is_pool_window, PoolUi};
+use pools::PoolUi;
 
 use eframe::egui::{
     Align, Align2, Color32, FontId, Key, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
@@ -500,7 +500,7 @@ impl Desktop {
             self.viewer_renders.remove(&window.id);
             self.encoders.remove(&window.id);
             // A closed pool window takes any open pool dialog with it.
-            if is_pool_window(window.kind) {
+            if is_pool_grid_window(window.kind) {
                 self.pool_ui.close();
             }
             if self.drag.is_some_and(|drag| drag.id == window.id) {

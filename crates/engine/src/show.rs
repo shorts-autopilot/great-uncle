@@ -41,17 +41,17 @@ use crate::limits::{MAX_SHOW_BYTES, MAX_SHOW_TYPES};
 use crate::patch::{self, PatchRange};
 use crate::playback::{format_cue_number, Executor, Sequence, MAX_CUE_NUMBER, MAX_TIME};
 use crate::pools::{Filter, Group, World, MAX_GROUP_FIXTURES, MAX_POOL_OBJECTS};
-use crate::preset::Preset;
+use crate::preset::{MultiPreset, Preset};
 use crate::timecode::{
     self, Action, TimecodeShow, TimecodeSource, MAX_FPS, MAX_TIMECODES, MAX_TIMECODE_EVENTS,
     MAX_TIMECODE_TRACKS, MIN_FPS,
 };
 
 pub const SHOW_FORMAT: &str = "openlight-show";
-pub const SHOW_VERSION: u32 = 18;
+pub const SHOW_VERSION: u32 = 19;
 /// Older documents that still load, oldest first.
 pub const READABLE_VERSIONS: &[u32] = &[
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 ];
 /// Fastest rate master accepted, as a factor (400%).
 pub const MAX_RATE_MASTER: f64 = 4.0;
@@ -82,6 +82,10 @@ pub struct Show {
     pub fixtures: Vec<Fixture>,
     #[serde(default)]
     pub presets: Vec<Preset>,
+    /// The separate multi-type Presets pool: each entry is its own preset
+    /// that holds several feature pools.
+    #[serde(default)]
+    pub multi_presets: Vec<MultiPreset>,
     #[serde(default)]
     pub sequences: Vec<Sequence>,
     /// Named executor banks. Every show has at least one; page one is "Main"
@@ -368,6 +372,7 @@ impl Show {
             }],
             fixtures: Vec::new(),
             presets: Vec::new(),
+            multi_presets: Vec::new(),
             sequences: Vec::new(),
             pages: vec![Page::new(1)],
             executors: Vec::new(),
@@ -400,6 +405,13 @@ impl Show {
         self.universes
             .iter_mut()
             .find(|universe| universe.number == number)
+    }
+
+    /// One preset in the separate multi-type Presets pool.
+    pub fn multi_preset(&self, number: u16) -> Option<&MultiPreset> {
+        self.multi_presets
+            .iter()
+            .find(|preset| preset.number == number)
     }
 
     pub fn preset(&self, feature: &str, number: u16) -> Option<&Preset> {
@@ -848,6 +860,75 @@ impl Show {
                 "{} presets, the limit is {MAX_PRESETS}",
                 self.presets.len()
             ));
+        }
+        if self.multi_presets.len() > MAX_PRESETS {
+            problems.push(format!(
+                "{} Presets-pool presets, the limit is {MAX_PRESETS}",
+                self.multi_presets.len()
+            ));
+        }
+        let mut pool_numbers = BTreeSet::new();
+        for preset in &self.multi_presets {
+            if preset.number == 0 {
+                problems.push(format!(
+                    "Presets pool: preset number 0 ({})",
+                    preset.display_name()
+                ));
+            }
+            if !pool_numbers.insert(preset.number) {
+                problems.push(format!(
+                    "Presets pool preset {}: defined twice",
+                    preset.number
+                ));
+            }
+            if preset.pools.is_empty() {
+                problems.push(format!(
+                    "Presets pool preset {}: no feature pools",
+                    preset.number
+                ));
+            }
+            for (feature, values) in &preset.pools {
+                if feature.trim().is_empty() {
+                    problems.push(format!(
+                        "Presets pool preset {}: feature pool is empty",
+                        preset.number
+                    ));
+                }
+                if values.is_empty() {
+                    problems.push(format!(
+                        "Presets pool preset {}, pool `{feature}`: no values",
+                        preset.number
+                    ));
+                }
+                for (type_key, values) in values {
+                    if self.find_type(type_key).is_none() {
+                        problems.push(format!(
+                            "Presets pool preset {}: fixture type `{type_key}` is not in the show",
+                            preset.number
+                        ));
+                    }
+                    if values.is_empty() {
+                        problems.push(format!(
+                            "Presets pool preset {}, pool `{feature}`, type `{type_key}`: no values",
+                            preset.number
+                        ));
+                    }
+                    for (attribute, level) in values {
+                        if attribute.trim().is_empty() {
+                            problems.push(format!(
+                                "Presets pool preset {}: value without an attribute",
+                                preset.number
+                            ));
+                        }
+                        if !level.is_finite() || !(0.0..=1.0).contains(level) {
+                            problems.push(format!(
+                                "Presets pool preset {}, attribute `{attribute}`: level {level} is outside 0..=1",
+                                preset.number
+                            ));
+                        }
+                    }
+                }
+            }
         }
         let mut keys = BTreeSet::new();
         for preset in &self.presets {
@@ -1864,7 +1945,7 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.contains("\"format\": \"openlight-show\""));
-        assert!(text.contains("\"version\": 18"));
+        assert!(text.contains("\"version\": 19"));
         assert!(text.contains("OpenLight Demo Wash"), "types are embedded");
         let _ = fs::remove_file(&path);
     }
@@ -1983,13 +2064,13 @@ mod tests {
         let path = temp_path("future");
         fs::write(
             &path,
-            r#"{"format":"openlight-show","version":19,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
+            r#"{"format":"openlight-show","version":20,"name":"x","fixture_types":[],"universes":[],"fixtures":[]}"#,
         )
         .unwrap();
         let error = Show::load(&path).unwrap_err();
         assert!(matches!(
             error,
-            ShowError::UnsupportedVersion { found: 19, .. }
+            ShowError::UnsupportedVersion { found: 20, .. }
         ));
         let _ = fs::remove_file(&path);
     }
@@ -2882,6 +2963,51 @@ mod tests {
     }
 
     #[test]
+    fn presets_pool_objects_validate_and_round_trip() {
+        use crate::preset::MultiPreset;
+
+        let mut show = demo_show();
+        show.multi_presets.push(MultiPreset {
+            number: 0,
+            name: String::new(),
+            pools: BTreeMap::new(),
+        });
+        let problems = show.validate().join("\n");
+        assert!(problems.contains("preset number 0"), "{problems}");
+        assert!(problems.contains("no feature pools"), "{problems}");
+
+        let mut show = demo_show();
+        show.multi_presets.push(MultiPreset {
+            number: 2,
+            name: "Bare".into(),
+            pools: [("Color".to_string(), BTreeMap::new())].into(),
+        });
+        let problems = show.validate().join("\n");
+        assert!(problems.contains("no values"), "{problems}");
+
+        let mut show = demo_show();
+        let mut values = BTreeMap::new();
+        values.insert("ColorAdd_R".to_string(), 1.0);
+        let mut pools = BTreeMap::new();
+        pools.insert(
+            "Color".to_string(),
+            [("OpenLight Demo Wash".to_string(), values)].into(),
+        );
+        show.multi_presets.push(MultiPreset {
+            number: 1,
+            name: "Look".into(),
+            pools,
+        });
+        assert!(show.validate().is_empty(), "{:?}", show.validate());
+        let path = temp_path("multi-preset");
+        show.save(&path).unwrap();
+        let loaded = Show::load(&path).unwrap();
+        assert_eq!(loaded, show);
+        assert_eq!(loaded.multi_preset(1).unwrap().name, "Look");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn save_refuses_invalid_show() {
         let mut show = demo_show();
         show.fixtures[0].address = 600;
@@ -2956,7 +3082,7 @@ mod tests {
         }
         loaded.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 18"), "{saved}");
+        assert!(saved.contains("\"version\": 19"), "{saved}");
         let _ = fs::remove_file(&path);
 
         let mut edited = show;
@@ -3021,7 +3147,7 @@ mod tests {
         assert!(universe.input_trigger.is_none());
         show.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("\"version\": 18"), "{saved}");
+        assert!(saved.contains("\"version\": 19"), "{saved}");
         assert!(saved.contains("\"merge\": \"Off\""), "{saved}");
         let _ = fs::remove_file(&path);
     }
@@ -3075,7 +3201,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        assert!(text.contains("\"version\": 18"), "{text}");
+        assert!(text.contains("\"version\": 19"), "{text}");
         assert!(text.contains("\"pages\""), "{text}");
         assert!(
             !text.contains("\"page\": 1"),

@@ -63,6 +63,73 @@ impl Preset {
     }
 }
 
+/// One preset in the separate multi-type **Presets** pool.
+///
+/// A multi-type preset is its own object with its own number and name. It
+/// holds any number of feature pools; recalling it applies every stored pool
+/// (or only the pools an active filter allows) to the selection. It is not a
+/// view of the typed preset pools: a typed preset at the same number stays
+/// separate and unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MultiPreset {
+    pub number: u16,
+    #[serde(default)]
+    pub name: String,
+    /// Feature pool → fixture type → attribute → normalised level.
+    #[serde(default)]
+    pub pools: BTreeMap<String, PresetValues>,
+}
+
+impl MultiPreset {
+    /// `Preset 3`, the identity used in listings and messages.
+    pub fn label(&self) -> String {
+        format!("Preset {}", self.number)
+    }
+
+    pub fn display_name(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.label()
+        } else {
+            format!("{} \"{}\"", self.label(), self.name)
+        }
+    }
+
+    /// Feature pools in preset pool order: Dimmer, Position, Gobo, Color,
+    /// Beam, Focus, Control, Shapers, then any other pool alphabetically. This
+    /// matches the typed preset windows and the Encoder Bar tabs.
+    pub fn features(&self) -> Vec<&str> {
+        let mut features: Vec<&str> = self.pools.keys().map(String::as_str).collect();
+        features.sort_by(|left, right| {
+            preset_pool_rank(left)
+                .cmp(&preset_pool_rank(right))
+                .then_with(|| {
+                    left.to_ascii_lowercase()
+                        .cmp(&right.to_ascii_lowercase())
+                        .then_with(|| left.cmp(right))
+                })
+        });
+        features
+    }
+
+    /// Values this preset gives one fixture, across its stored feature pools
+    /// that `allows` accepts, limited to attributes the fixture's mode has.
+    pub fn resolve(
+        &self,
+        show: &Show,
+        fixture: &Fixture,
+        allows: impl Fn(&str) -> bool,
+    ) -> BTreeMap<String, f64> {
+        let mut resolved = BTreeMap::new();
+        for (feature, values) in &self.pools {
+            if allows(feature) {
+                resolved.extend(resolve_values(values, show, fixture));
+            }
+        }
+        resolved
+    }
+}
+
 /// The desk pools fixed by standard technical attribute names, whatever the
 /// profile's feature says: Zoom and Focus are Focus; shutter, strobe, iris,
 /// prism, frost and beam-angle attributes are Beam.
@@ -96,6 +163,23 @@ pub fn pool_for(fixture_type: &FixtureType, attribute: &str) -> String {
         }
     }
     canonical_pool(guess_pool(attribute))
+}
+
+/// Preset pool order shown by the typed preset windows and Encoder Bar tabs:
+/// Dimmer, Position, Gobo, Color, Beam, Focus, Control, Shapers; an unknown
+/// pool sorts last.
+fn preset_pool_rank(pool: &str) -> u8 {
+    match pool {
+        "Dimmer" => 0,
+        "Position" => 1,
+        "Gobo" => 2,
+        "Color" => 3,
+        "Beam" => 4,
+        "Focus" => 5,
+        "Control" => 6,
+        "Shapers" => 7,
+        _ => 8,
+    }
 }
 
 /// Desk order for a Fixture Sheet column, by pool: intensity first, then
@@ -214,11 +298,25 @@ pub fn capture(
 
 /// Values this preset gives one fixture, limited to attributes its mode has.
 pub fn resolve(preset: &Preset, show: &Show, fixture: &Fixture) -> BTreeMap<String, f64> {
+    resolve_values(&preset.values, show, fixture)
+}
+
+/// Values one preset value map gives one fixture, limited to attributes its
+/// mode has.
+pub fn resolve_values(
+    values: &PresetValues,
+    show: &Show,
+    fixture: &Fixture,
+) -> BTreeMap<String, f64> {
     let mut resolved = BTreeMap::new();
     let Ok((fixture_type, mode)) = show.mode_for(fixture) else {
         return resolved;
     };
-    let Some(values) = preset.values_for(&fixture_type.key()) else {
+    let Some(values) = values
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&fixture_type.key()))
+        .map(|(_, values)| values)
+    else {
         return resolved;
     };
     for (attribute, level) in values {
@@ -335,5 +433,21 @@ mod tests {
 
         let foreign = sample_preset(&[("Other Fixture", "ColorAdd_R", 1.0)]);
         assert!(resolve(&foreign, &show, &show.fixtures[0]).is_empty());
+    }
+
+    #[test]
+    fn multi_preset_features_follow_the_preset_pool_order() {
+        let pools = BTreeMap::from([
+            ("Color".to_string(), PresetValues::new()),
+            ("Gobo".to_string(), PresetValues::new()),
+            ("Other".to_string(), PresetValues::new()),
+            ("Dimmer".to_string(), PresetValues::new()),
+        ]);
+        let preset = MultiPreset {
+            number: 1,
+            name: String::new(),
+            pools,
+        };
+        assert_eq!(preset.features(), ["Dimmer", "Gobo", "Color", "Other"]);
     }
 }

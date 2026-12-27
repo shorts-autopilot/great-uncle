@@ -1,20 +1,17 @@
 //! Pool tiles and the dialogs a pool tile opens.
 //!
-//! Every pool window except the Pools overview is one bare grid over one pool:
-//! the eight feature windows (`Dimmer` … `Shapers`), `Dynamic` (the Encoder
-//! Bar tab's feature pool), `Presets` (one multi-type pool where a tile holds
-//! every feature stored at that number), Groups, Worlds, Filters and Effects.
-//! The grid shows the whole background-grid cells that fit the window; its
-//! tiles reflow into the fitted columns on a resize and scroll without visible
-//! scroll bars. A window one cell tall is one endless row that scrolls across.
-//! The Pools window stacks bands over `Listings.pools` (the multi-type
-//! Presets pool first, then Sequences, Groups, Worlds, Filters and Effects): a
-//! coloured header block and its own reflowing grid of tiles. A slot with an object is
-//! a lighter tile with its name; an empty slot stays dark and blank. Clicking
-//! an object tile runs the command that recalls it; right-clicking an occupied
-//! tile asks before deleting it. When the command line has `Store` in it, a
-//! click on any tile opens the Store dialog instead: it asks for the object's
-//! name (cue 1's name for a sequence) and `Please` runs that pool's `Store`
+//! Every pool window is one bare grid over one pool: the eight feature windows
+//! (`Dimmer` … `Shapers`), `Dynamic` (the Encoder Bar tab's feature pool),
+//! `Presets` (the separate multi-type Presets pool, where each tile is its own
+//! preset that holds several feature pools), Groups, Worlds, Filters and
+//! Effects. The grid shows the whole background-grid cells that fit the window;
+//! its tiles reflow into the fitted columns on a resize and scroll without
+//! visible scroll bars. A window one cell tall is one endless row that scrolls
+//! across. A slot with an object is a lighter tile with its name; an empty slot
+//! stays dark and blank. Clicking an object tile runs the command that recalls
+//! it; right-clicking an occupied tile asks before deleting it. When the
+//! command line has `Store` in it, a click on any tile opens the Store dialog
+//! instead: it asks for the object's name and `Please` runs that pool's `Store`
 //! command through `Model::run`.
 
 use eframe::egui::{
@@ -23,9 +20,8 @@ use eframe::egui::{
 };
 use openlight_app::PoolRow;
 use openlight_desktop::pools::{
-    band_rows, dialog_row, filter_choices, fitted_cells, grid_tile, is_pool_grid_window,
-    object_label, pool_bands, pool_cell, store_note, store_pending, stored_name, tile_label,
-    tile_row, tile_tooltip, Pool, PoolGrid, POOL_BAND_GAP, POOL_HEADER_GAP, POOL_HEADER_WIDTH,
+    filter_choices, grid_tile, is_pool_grid_window, object_label, pool_cell, pool_for_window,
+    store_note, store_pending, stored_name, tile_label, tile_row, tile_tooltip, Pool, PoolGrid,
 };
 use openlight_desktop::workspace::{Window, WindowKind};
 
@@ -46,11 +42,6 @@ const TILE_EMPTY_BORDER: Color32 = Color32::from_rgb(36, 41, 50);
 /// The slot number in the corner of every tile.
 const TILE_NUMBER_TEXT: Color32 = Color32::from_rgb(166, 174, 188);
 const TILE_NUMBER: Color32 = Color32::from_rgb(108, 116, 128);
-/// Band header blocks: teal for a preset pool, blue-grey for a data pool.
-const PRESET_HEADER: Color32 = Color32::from_rgb(24, 92, 90);
-const DATA_HEADER: Color32 = Color32::from_rgb(44, 56, 78);
-const HEADER_TEXT: Color32 = Color32::from_rgb(232, 236, 242);
-const HEADER_CAPTION: Color32 = Color32::from_rgb(170, 194, 196);
 const PLEASE_FILL: Color32 = Color32::from_rgb(44, 108, 66);
 const DELETE_FILL: Color32 = Color32::from_rgb(132, 52, 52);
 const KEY_BG: Color32 = Color32::from_rgb(52, 56, 64);
@@ -111,13 +102,7 @@ impl PoolDialog {
     /// The Store dialog for one slot. An occupied slot starts with its stored
     /// name (and, for a filter, its stored features) so Please updates it.
     fn store(pool: Pool, number: u16, row: Option<&PoolRow>, choices: Vec<String>) -> Self {
-        // A sequence tile stores cue 1, whose name is not in the listing, so
-        // its field starts empty; an empty name keeps the cue's stored name.
-        let name = if matches!(pool, Pool::Sequences) {
-            String::new()
-        } else {
-            row.and_then(stored_name).unwrap_or_default().to_string()
-        };
+        let name = row.and_then(stored_name).unwrap_or_default().to_string();
         let features = if matches!(pool, Pool::Filters) {
             row.map(stored_filter_features).unwrap_or_default()
         } else {
@@ -150,13 +135,12 @@ impl PoolDialog {
         }
     }
 
-    /// The command target, e.g. `Preset Color 3` or `Group 1`; the window
-    /// title puts `Store` or `Delete` in front of it.
+    /// The command target, e.g. `Preset Color 3`, `Preset 2` or `Group 1`; the
+    /// window title puts `Store` or `Delete` in front of it.
     fn target(&self) -> String {
         match &self.pool {
-            Pool::Presets { feature } => {
-                format!("{} {feature} {}", self.pool.row_kind(), self.number)
-            }
+            Pool::Presets { feature } => format!("Preset {feature} {}", self.number),
+            Pool::MultiPresets => format!("Preset {}", self.number),
             _ => format!("{} {}", self.pool.row_kind(), self.number),
         }
     }
@@ -183,11 +167,6 @@ impl PoolUi {
     pub(super) fn close(&mut self) {
         self.dialog = None;
     }
-}
-
-/// Whether this window kind shows pool tiles.
-pub(super) fn is_pool_window(kind: WindowKind) -> bool {
-    is_pool_grid_window(kind) || matches!(kind, WindowKind::Pools)
 }
 
 /// The features a stored filter allows, read back from its listing detail.
@@ -330,25 +309,19 @@ impl Desktop {
         (close, drag_start, resize_start)
     }
 
-    /// Draw a pool window. A single-pool window shows one bare grid of tiles
-    /// that reflows to the cells that fit its size; the Pools window shows one
-    /// band per pool. With `Store` in the command line a tile click opens the
-    /// Store dialog instead of recalling.
+    /// Draw a pool window as one bare grid of tiles that reflows to the cells
+    /// that fit its size. With `Store` in the command line a tile click opens
+    /// the Store dialog instead of recalling.
     pub(super) fn pool_window(&mut self, ui: &mut Ui, kind: WindowKind) {
         let pools = self.snapshot.listings.pools.clone();
-        let bands = pool_bands(kind, self.encoder_tab);
-        if bands.is_empty() {
+        let Some(pool) = pool_for_window(kind, self.encoder_tab) else {
             return;
-        }
+        };
         let storing = store_pending(&self.model.input);
         let mut action: Option<TileAction> = None;
         let screen = ui.ctx().screen_rect();
         let cell = pool_cell(screen.width(), screen.height());
-        if is_pool_grid_window(kind) {
-            draw_pool_grid(ui, &bands[0], &pools, cell, storing, &mut action);
-        } else {
-            draw_pool_bands(ui, &bands, &pools, cell, storing, &mut action);
-        }
+        draw_pool_grid(ui, &pool, &pools, cell, storing, &mut action);
         self.apply_pool_action(action);
     }
 
@@ -363,7 +336,6 @@ impl Desktop {
             }
             Some(TileAction::Delete { pool, number, row }) => {
                 self.input = None;
-                let row = row.map(|row| dialog_row(&pool, &row, &self.snapshot.listings.pools));
                 self.pool_ui.dialog = Some(PoolDialog::delete(pool, number, row.as_ref()));
             }
             None => {}
@@ -373,7 +345,6 @@ impl Desktop {
     /// Open the Store dialog for one tile of a pool. `row` is the stored
     /// object when the slot is not empty.
     fn open_store_dialog(&mut self, pool: Pool, number: u16, row: Option<PoolRow>) {
-        let row = row.map(|row| dialog_row(&pool, &row, &self.snapshot.listings.pools));
         let choices = if matches!(pool, Pool::Filters) {
             filter_choices(&self.snapshot.listings.preset_pools)
         } else {
@@ -429,22 +400,15 @@ impl Desktop {
                                 .small()
                                 .color(MUTED),
                         );
-                        let sequence = matches!(dialog.pool, Pool::Sequences);
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            let label = if sequence { "Cue 1 name" } else { "Name" };
-                            ui.label(RichText::new(label).color(Color32::from_gray(210)));
+                            ui.label(RichText::new("Name").color(Color32::from_gray(210)));
                             let width = (ui.available_width() - 4.0).max(60.0);
-                            let hint = if sequence {
-                                "optional cue name"
-                            } else {
-                                "optional name"
-                            };
                             let response = ui.add(
                                 TextEdit::singleline(name)
                                     .desired_width(width)
                                     .font(TextStyle::Monospace)
-                                    .hint_text(hint),
+                                    .hint_text("optional name"),
                             );
                             if dialog.focus {
                                 response.request_focus();
@@ -644,65 +608,6 @@ fn draw_pool_grid(
     });
 }
 
-/// Draw the Pools window: one band per pool, stacked. A band has a coloured
-/// header block and its own grid of background-grid tiles; the columns fit the
-/// window width and the band shows its stored objects plus a dark row to store
-/// into. Scroll bars stay hidden; the wheel scrolls through the bands.
-fn draw_pool_bands(
-    ui: &mut Ui,
-    bands: &[Pool],
-    pools: &[PoolRow],
-    cell: (f32, f32),
-    storing: bool,
-    action: &mut Option<TileAction>,
-) {
-    ScrollArea::vertical()
-        .id_salt("pool-bands")
-        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            for pool in bands {
-                let columns = fitted_cells(
-                    (width - POOL_HEADER_WIDTH - POOL_HEADER_GAP).max(0.0),
-                    cell.1,
-                    cell,
-                )
-                .0;
-                let rows: Vec<&PoolRow> = pools.iter().filter(|row| pool.contains(row)).collect();
-                let highest = rows.iter().map(|row| row.number).max().unwrap_or(0);
-                let row_count = band_rows(highest, columns);
-                let band_width = POOL_HEADER_WIDTH + POOL_HEADER_GAP + columns as f32 * cell.0;
-                let (band, _) = ui.allocate_exact_size(
-                    Vec2::new(band_width, row_count as f32 * cell.1),
-                    Sense::hover(),
-                );
-                let clip = ui.clip_rect();
-                paint_band_header(ui, band, pool, &pool.caption());
-                let grid_left = band.left() + POOL_HEADER_WIDTH + POOL_HEADER_GAP;
-                for row_index in 0..row_count {
-                    for column in 0..columns {
-                        let index = row_index * columns + column + 1;
-                        let Ok(number) = u16::try_from(index) else {
-                            break;
-                        };
-                        let (x, y, width, height) = grid_tile(column, row_index, cell);
-                        let tile = Rect::from_min_size(
-                            egui::pos2(grid_left + x, band.top() + y),
-                            Vec2::new(width, height),
-                        );
-                        if !tile.intersects(clip) {
-                            continue;
-                        }
-                        let row = tile_row(pool, pools, number);
-                        draw_pool_tile(ui, pool, number, row.as_ref(), tile, storing, action);
-                    }
-                }
-                ui.add_space(POOL_BAND_GAP);
-            }
-        });
-}
-
 /// Draw one pool tile, its hover text and its click action.
 fn draw_pool_tile(
     ui: &mut Ui,
@@ -747,7 +652,7 @@ fn draw_pool_tile(
         } else if let Some(row) = row {
             *action = Some(TileAction::Recall(pool.recall_command(row)));
         }
-    } else if response.secondary_clicked() && !storing && pool.deletable() {
+    } else if response.secondary_clicked() && !storing {
         if let Some(row) = row {
             *action = Some(TileAction::Delete {
                 pool: pool.clone(),
@@ -756,38 +661,6 @@ fn draw_pool_tile(
             });
         }
     }
-}
-
-/// Paint the coloured pool header block at the left of a band: a small caption
-/// (`Preset Pool`, `Data Pool`) over the pool name.
-fn paint_band_header(ui: &Ui, band: Rect, pool: &Pool, caption: &str) {
-    let header = Rect::from_min_size(band.min, Vec2::new(POOL_HEADER_WIDTH, band.height()));
-    let painter = ui
-        .painter()
-        .with_clip_rect(header.intersect(ui.clip_rect()));
-    let preset = matches!(pool, Pool::Presets { .. } | Pool::AllPresets);
-    painter.rect_filled(header, 3, if preset { PRESET_HEADER } else { DATA_HEADER });
-    let title = painter.layout(
-        pool.title().to_string(),
-        FontId::monospace(12.0),
-        HEADER_TEXT,
-        POOL_HEADER_WIDTH - 14.0,
-    );
-    let caption_height = 11.0;
-    let block = caption_height + 2.0 + title.size().y;
-    let top = header.center().y - block / 2.0;
-    painter.text(
-        egui::pos2(header.left() + 8.0, top),
-        Align2::LEFT_TOP,
-        caption,
-        FontId::monospace(9.0),
-        HEADER_CAPTION,
-    );
-    painter.galley(
-        egui::pos2(header.left() + 8.0, top + caption_height + 2.0),
-        title,
-        HEADER_TEXT,
-    );
 }
 
 /// Paint one square slot. An object slot is lighter and shows its label; an
@@ -879,8 +752,8 @@ mod tests {
         app
     }
 
-    /// A wash with one object in every data pool (a group, world, filter,
-    /// effect and two sequences) and an empty selection.
+    /// A wash with one object in every data pool (a group, world, filter and
+    /// effect) and an empty selection.
     fn app_with_data_pools() -> App {
         let app = app_with_wash();
         app.execute("Fixture 1 At ColorAdd_R 75").unwrap();
@@ -888,8 +761,6 @@ mod tests {
         app.execute(r#"Store World 1 "Stage""#).unwrap();
         app.execute(r#"Store Filter 1 "Dim only" Dimmer"#).unwrap();
         app.execute(r#"Store Effect 1 "Pulse""#).unwrap();
-        app.execute("Store Cue 1").unwrap();
-        app.execute("Store Cue 1 Sequence 2").unwrap();
         app.execute("Clear").unwrap();
         assert!(
             app.snapshot().desk.selection.is_empty(),
@@ -1081,61 +952,10 @@ mod tests {
             let cell = pool_cell(self.screen.width(), self.screen.height());
             self.click(self.pane.min + Vec2::new(cell.0 / 2.0, cell.1 / 2.0));
         }
-
-        /// Scroll the pane down with the mouse wheel until the band whose
-        /// header is `title` has its first tile inside the viewport.
-        fn scroll_to_band(&mut self, title: &str) {
-            let pos = self.pane.center();
-            let _ = self.run(vec![Event::PointerMoved(pos)]);
-            for _ in 0..60 {
-                let _ = self.run(vec![Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: Vec2::new(0.0, -60.0),
-                    modifiers: Modifiers::default(),
-                }]);
-                let output = self.frame();
-                let places = Self::places(&output);
-                let Some((_, header)) = places.iter().find(|(text, _)| text == title) else {
-                    continue;
-                };
-                let visible = places.iter().any(|(text, at)| {
-                    let click = Pos2::new(at.x + 16.0, at.y - 10.0);
-                    text == "1"
-                        && at.x > header.x + 50.0
-                        && (at.y - header.y).abs() < 140.0
-                        && self.pane.shrink(12.0).contains(click)
-                });
-                if visible {
-                    return;
-                }
-            }
-            panic!("scrolled the pane to the {title} band");
-        }
-
-        /// Click the empty tile 1 of the band whose header is `title`: find
-        /// the band header, then the nearest tile number `1` to its right.
-        fn click_empty_tile_one(&mut self, title: &str) {
-            let output = self.frame();
-            let places = Self::places(&output);
-            let (_, header) = places
-                .iter()
-                .find(|(text, _)| text == title)
-                .unwrap_or_else(|| panic!("the {title} band header is painted: {places:?}"));
-            let (_, number) = places
-                .iter()
-                .filter(|(text, at)| text == "1" && at.x > header.x + 50.0)
-                .min_by(|a, b| {
-                    (a.1.y - header.y)
-                        .abs()
-                        .total_cmp(&(b.1.y - header.y).abs())
-                })
-                .unwrap_or_else(|| panic!("the {title} 1 tile number is painted: {places:?}"));
-            self.click(Pos2::new(number.x + 16.0, number.y - 10.0));
-        }
     }
 
     #[test]
-    fn the_presets_window_is_one_grid_of_multi_type_presets() {
+    fn the_presets_window_is_one_grid_of_separate_multi_type_presets() {
         let app = app_with_wash();
         app.execute("Fixture 1 At 40").unwrap();
         app.execute("Fixture 1 At ColorAdd_R 75").unwrap();
@@ -1164,24 +984,30 @@ mod tests {
             .listings
             .pools
             .iter()
-            .filter(|row| row.kind == "Preset" && row.number == 1)
+            .filter(|row| row.kind == "MultiPreset" && row.number == 1)
             .collect();
         assert_eq!(
             presets.len(),
-            2,
-            "Preset 1 holds its Dimmer and Color values: {presets:?}"
+            1,
+            "Preset 1 is one object in the separate Presets pool: {presets:?}"
         );
-        assert!(presets.iter().all(|row| row.name == "Look"));
-        assert!(presets.iter().any(|row| row.detail == "Dimmer"));
-        assert!(presets.iter().any(|row| row.detail == "Color"));
+        assert_eq!(presets[0].name, "Look");
+        assert_eq!(
+            presets[0].detail, "Dimmer, Color",
+            "the tile lists its feature pools in desk order"
+        );
         assert!(
             !snapshot
                 .listings
                 .pools
                 .iter()
-                .any(|row| row.kind == "Preset" && row.detail == "Position"),
-            "pools without programmer values are not stored: {:?}",
+                .any(|row| row.kind == "Preset"),
+            "the typed preset pools stay empty: {:?}",
             snapshot.listings.pools
+        );
+        assert!(
+            !presets[0].detail.contains("Position"),
+            "pools without programmer values are not stored: {presets:?}"
         );
 
         pane.desktop.snapshot = pane.desktop.app.snapshot();
@@ -1191,7 +1017,7 @@ mod tests {
         let empty = Pane::fills(&output, TILE_EMPTY);
         let cell = pool_cell(1280.0, 800.0);
         let (_, _, width, height) = grid_tile(0, 0, cell);
-        assert_eq!(occupied.len(), 1, "the two pools share one Preset 1 tile");
+        assert_eq!(occupied.len(), 1, "one Presets-pool object is one tile");
         let tile = occupied[0];
         assert!(
             (tile.width() - width).abs() < 0.01 && (tile.height() - height).abs() < 0.01,
@@ -1200,7 +1026,7 @@ mod tests {
         assert_eq!(
             places.iter().filter(|(text, _)| text == "Look").count(),
             1,
-            "one multi-type tile shows the shared name: {places:?}"
+            "the multi-type tile shows its own name: {places:?}"
         );
         assert_eq!(
             empty.len(),
@@ -1210,11 +1036,11 @@ mod tests {
         assert!(empty.iter().all(|slot| {
             (slot.width() - width).abs() < 0.01 && (slot.height() - height).abs() < 0.01
         }));
-        // No splits: no feature headers and no Preset 4 band caption.
-        for band in ["Dimmer", "Color", "Preset 4", "Preset Pool"] {
+        // No splits: the Presets pool is one bare grid of its own objects.
+        for label in ["Dimmer", "Color", "Preset 4", "Preset Pool"] {
             assert!(
-                !places.iter().any(|(text, _)| text == band),
-                "the Presets window has no band `{band}`: {places:?}"
+                !places.iter().any(|(text, _)| text == label),
+                "the Presets window has no extra label `{label}`: {places:?}"
             );
         }
         // 4 columns fit: 1-4 on the top row, 5-8 below.
@@ -1233,7 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_multi_type_preset_tile_applies_every_pool_at_its_number() {
+    fn clicking_a_presets_pool_tile_applies_every_stored_pool_to_the_programmer() {
         let app = app_with_wash();
         app.execute("Fixture 1 At 40").unwrap();
         app.execute("Fixture 1 At ColorAdd_R Full").unwrap();
@@ -1275,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn right_clicking_a_multi_type_preset_tile_deletes_every_pool_at_its_number() {
+    fn right_clicking_a_presets_pool_tile_deletes_only_that_preset() {
         let app = app_with_wash();
         app.execute("Fixture 1 At 40").unwrap();
         app.execute("Fixture 1 At ColorAdd_R 75").unwrap();
@@ -1314,27 +1140,34 @@ mod tests {
                 .listings
                 .pools
                 .iter()
-                .any(|row| row.kind == "Preset" && row.number == 1),
-            "Delete Preset 1 removed the Dimmer and Color entries: {:?}",
+                .any(|row| row.kind == "MultiPreset" && row.number == 1),
+            "Delete Preset 1 removed the Presets-pool object: {:?}",
             snapshot.listings.pools
         );
     }
 
     #[test]
-    fn dialogs_over_a_mixed_name_preset_do_not_use_its_combined_tile_label() {
+    fn typed_and_presets_pool_presets_keep_separate_names_and_dialogs() {
         let app = app_with_wash();
         app.execute("Fixture 1 At 40").unwrap();
         app.execute(r#"Store Preset Dimmer 1 "Warm""#).unwrap();
         app.execute("Fixture 1 At ColorAdd_R 75").unwrap();
         app.execute(r#"Store Preset Color 1 "Sunset""#).unwrap();
+        app.execute(r#"Store Preset 1 "Look""#).unwrap();
         app.execute("Clear").unwrap();
         let mut pane = Pane::new(app, WindowKind::Presets);
         let output = pane.frame();
         let places = Pane::places(&output);
         assert!(
-            places.iter().any(|(text, _)| text == "Warm / Sunset"),
-            "the tile joins the stored names: {places:?}"
+            places.iter().any(|(text, _)| text == "Look"),
+            "the Presets pool tile shows its own name: {places:?}"
         );
+        for typed in ["Warm", "Sunset", "Warm / Sunset"] {
+            assert!(
+                !places.iter().any(|(text, _)| text == typed),
+                "typed preset names do not merge into the Presets pool: {places:?}"
+            );
+        }
 
         pane.command_line("Store");
         pane.click_tile_one();
@@ -1346,8 +1179,8 @@ mod tests {
             .expect("Store opens the update dialog for a stored preset");
         assert_eq!(dialog.target(), "Preset 1");
         assert!(
-            matches!(&dialog.action, PoolAction::Store { name, existing: true, .. } if name.is_empty()),
-            "mixed names do not prefill the combined label: {:?}",
+            matches!(&dialog.action, PoolAction::Store { name, existing: true, .. } if name == "Look"),
+            "the dialog prefills the Presets-pool name: {:?}",
             dialog.action
         );
         pane.click_text("Cancel");
@@ -1370,63 +1203,40 @@ mod tests {
             .as_ref()
             .expect("right-click opens the delete confirmation");
         assert!(
-            matches!(&dialog.action, PoolAction::Delete { label } if label == "Preset 1"),
-            "mixed names drop the combined label from the delete question: {:?}",
+            matches!(&dialog.action, PoolAction::Delete { label } if label == "Preset 1 \"Look\""),
+            "{:?}",
             dialog.action
         );
-        pane.click_text("Cancel");
-
-        // Please with an empty name keeps each feature's own stored name.
-        pane.command_line("Store");
-        pane.click_tile_one();
-        pane.click_text("Please");
+        pane.click_text("Delete");
+        assert!(pane.desktop.pool_ui.dialog.is_none());
         assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
         let snapshot = pane.desktop.app.snapshot();
-        let name = |feature: &str| {
-            snapshot
+        assert!(
+            !snapshot
                 .listings
                 .pools
                 .iter()
-                .find(|row| row.kind == "Preset" && row.number == 1 && row.detail == feature)
-                .unwrap_or_else(|| {
-                    panic!("{feature} preset 1 exists: {:?}", snapshot.listings.pools)
-                })
-                .name
-                .clone()
-        };
-        assert_eq!(name("Dimmer"), "Warm");
-        assert_eq!(name("Color"), "Sunset");
-    }
-
-    #[test]
-    fn the_pools_window_shows_the_multi_type_presets_band_first() {
-        let app = app_with_wash();
-        app.execute("Fixture 1 At 40").unwrap();
-        app.execute("Fixture 1 At ColorAdd_R 75").unwrap();
-        app.execute(r#"Store Preset 1 "Look""#).unwrap();
-        app.execute("Clear").unwrap();
-        let mut pane = Pane::new(app, WindowKind::Pools);
-        let output = pane.frame();
-        let places = Pane::places(&output);
-        assert!(
-            places.iter().any(|(text, _)| text == "Preset Pool"),
-            "the band caption: {places:?}"
+                .any(|row| row.kind == "MultiPreset" && row.number == 1),
+            "the Presets-pool object is gone: {:?}",
+            snapshot.listings.pools
         );
-        assert!(
-            places.iter().any(|(text, _)| text == "Presets"),
-            "the band header: {places:?}"
-        );
+        let typed: Vec<_> = snapshot
+            .listings
+            .pools
+            .iter()
+            .filter(|row| row.kind == "Preset" && row.number == 1)
+            .collect();
         assert_eq!(
-            places.iter().filter(|(text, _)| text == "Look").count(),
-            1,
-            "one multi-type tile per preset number"
+            typed.len(),
+            2,
+            "the typed presets at the same number stay: {typed:?}"
         );
-        for typed in ["Preset 1", "Preset 2", "Preset 4", "Preset 8"] {
-            assert!(
-                !places.iter().any(|(text, _)| text == typed),
-                "the Pools window has no typed preset band `{typed}`"
-            );
-        }
+        assert!(typed
+            .iter()
+            .any(|row| row.detail == "Dimmer" && row.name == "Warm"));
+        assert!(typed
+            .iter()
+            .any(|row| row.detail == "Color" && row.name == "Sunset"));
     }
 
     #[test]
@@ -1500,7 +1310,7 @@ mod tests {
             !places.iter().any(|(text, _)| text == "25"),
             "a window 6 cells tall shows no seventh row at rest: {places:?}"
         );
-        // Only the Color pool is shown: no other pool name or band caption.
+        // Only the Color pool is shown: no other pool name or type caption.
         for other in [
             "Dimmer", "Position", "Gobo", "Beam", "Focus", "Control", "Shapers", "Preset 1",
             "Preset 4",
@@ -2261,11 +2071,10 @@ mod tests {
             store_pending(&pane.desktop.model.input),
             "the command line keeps Store: the pool window does not own it"
         );
-        assert!(is_pool_window(WindowKind::Pools));
-        assert!(is_pool_window(WindowKind::Effects));
-        assert!(is_pool_window(WindowKind::Color));
-        assert!(is_pool_window(WindowKind::Dynamic));
-        assert!(!is_pool_window(WindowKind::SequenceSheet));
+        assert!(is_pool_grid_window(WindowKind::Effects));
+        assert!(is_pool_grid_window(WindowKind::Color));
+        assert!(is_pool_grid_window(WindowKind::Dynamic));
+        assert!(!is_pool_grid_window(WindowKind::SequenceSheet));
     }
 
     #[test]
@@ -2316,21 +2125,6 @@ mod tests {
                 "a second click switched {pool_kind} 1 off"
             );
         }
-
-        // A sequence tile in the Pools window makes it the active sequence.
-        let mut pane = Pane::new(app_with_data_pools(), WindowKind::Pools);
-        pane.scroll_to_band("Sequences");
-        assert_eq!(
-            pane.desktop.app.snapshot().listings.active_sequence,
-            Some(1)
-        );
-        pane.click_text("Sequence 2");
-        assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
-        assert_eq!(
-            pane.desktop.app.snapshot().listings.active_sequence,
-            Some(2),
-            "the Sequence 2 tile made it the active sequence"
-        );
     }
 
     #[test]
@@ -2405,55 +2199,5 @@ mod tests {
                 .any(|(text, _)| text == "Red only"),
             "the stored filter shows on its tile"
         );
-    }
-
-    #[test]
-    fn store_on_an_empty_sequence_tile_stores_cue_one() {
-        let app = app_with_wash();
-        app.execute("Fixture 1 At ColorAdd_R 40").unwrap();
-        let mut pane = Pane::new(app, WindowKind::Pools);
-        pane.scroll_to_band("Sequences");
-        pane.command_line("Store");
-        pane.click_empty_tile_one("Sequences");
-        let dialog = pane
-            .desktop
-            .pool_ui
-            .dialog
-            .as_ref()
-            .expect("the Store dialog opens for a sequence");
-        assert_eq!(dialog.target(), "Sequence 1");
-        assert!(
-            matches!(&dialog.action, PoolAction::Store { name, existing: false, .. } if name.is_empty()),
-            "a new sequence starts with an empty cue name: {:?}",
-            dialog.action
-        );
-        let _ = pane.run(Vec::new());
-        let _ = pane.run(vec![Event::Text("Opening".to_string())]);
-        pane.click_text("Please");
-        assert!(
-            pane.desktop.pool_ui.dialog.is_none(),
-            "Please closes the dialog"
-        );
-        assert!(!pane.desktop.model.error, "{}", pane.desktop.model.message);
-        let snapshot = pane.desktop.app.snapshot();
-        let sequence = snapshot
-            .listings
-            .pools
-            .iter()
-            .find(|row| row.kind == "Sequence" && row.number == 1)
-            .cloned()
-            .expect("Sequence 1 is stored");
-        assert_eq!(sequence.detail, "1 cue");
-        assert_eq!(
-            sequence.name, "Sequence 1",
-            "a sequence keeps its default pool name"
-        );
-        let cue = snapshot
-            .listings
-            .playback
-            .iter()
-            .find(|row| row.sequence == 1 && row.cue == 1.0)
-            .expect("sequence 1 has cue 1");
-        assert_eq!(cue.cue_name, "Opening", "cue 1 took the typed name");
     }
 }

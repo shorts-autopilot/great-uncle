@@ -71,7 +71,6 @@ pub enum WindowKind {
     Masters,
     Patch,
     Playbacks,
-    Pools,
     Position,
     Presets,
     RunningPlaybacks,
@@ -84,7 +83,7 @@ pub enum WindowKind {
 
 impl WindowKind {
     /// Alphabetical, like the manual's All tab.
-    pub const ALL: [WindowKind; 28] = [
+    pub const ALL: [WindowKind; 27] = [
         WindowKind::ThreeD,
         WindowKind::Beam,
         WindowKind::Color,
@@ -104,7 +103,6 @@ impl WindowKind {
         WindowKind::Masters,
         WindowKind::Patch,
         WindowKind::Playbacks,
-        WindowKind::Pools,
         WindowKind::Position,
         WindowKind::Presets,
         WindowKind::RunningPlaybacks,
@@ -136,7 +134,6 @@ impl WindowKind {
             WindowKind::Masters => "Masters",
             WindowKind::Patch => "Patch",
             WindowKind::Playbacks => "Playbacks",
-            WindowKind::Pools => "Pools",
             WindowKind::Position => "Position",
             WindowKind::Presets => "Presets",
             WindowKind::RunningPlaybacks => "Running Playbacks",
@@ -169,9 +166,8 @@ impl WindowKind {
             WindowKind::Masters => "Grand, rate, tempo and page",
             WindowKind::Patch => "Fixture numbers, types, modes and addresses",
             WindowKind::Playbacks => "Nine executor faders and the grand master",
-            WindowKind::Pools => "Sequences, presets, groups, worlds, filters and effects",
             WindowKind::Position => "The Position preset pool",
-            WindowKind::Presets => "Presets with several value types in one pool",
+            WindowKind::Presets => "Multi-type presets, each holding several value pools",
             WindowKind::RunningPlaybacks => "Playbacks that are on stage",
             WindowKind::SequenceSheet => {
                 "Cues in the active sequence: No, Name, Trig, Fade, Delay, MIB"
@@ -189,7 +185,7 @@ impl WindowKind {
             WindowKind::ThreeD => (8, 6),
             WindowKind::EncoderBar => (8, 3),
             WindowKind::FixtureSheet | WindowKind::SequenceSheet => (8, 5),
-            WindowKind::Playbacks | WindowKind::Pools | WindowKind::Status => (5, 4),
+            WindowKind::Playbacks | WindowKind::Status => (5, 4),
             WindowKind::RunningPlaybacks => (5, 3),
             WindowKind::Timecode => (7, 4),
             WindowKind::CommandLineHistory | WindowKind::DmxSheet => (6, 4),
@@ -241,7 +237,6 @@ impl WindowKind {
             | WindowKind::Shapers => (2, 1),
             WindowKind::ThreeD
             | WindowKind::Playbacks
-            | WindowKind::Pools
             | WindowKind::Timecode
             | WindowKind::CommandLineHistory
             | WindowKind::DmxSheet
@@ -296,7 +291,6 @@ impl WindowTab {
             WindowKind::DmxSheet,
         ];
         const POOLS: &[WindowKind] = &[
-            WindowKind::Pools,
             WindowKind::Groups,
             WindowKind::Worlds,
             WindowKind::Filters,
@@ -730,7 +724,7 @@ mod tests {
     fn remove_and_clear_keep_the_rest_of_the_screen() {
         let mut workspace = Workspace::new();
         let first = workspace.add(WindowKind::Groups).unwrap();
-        let second = workspace.add(WindowKind::Pools).unwrap();
+        let second = workspace.add(WindowKind::Worlds).unwrap();
         assert!(workspace.remove(first));
         assert!(!workspace.remove(first));
         assert_eq!(workspace.windows().len(), 1);
@@ -757,8 +751,8 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_twenty_eight_kinds_and_opens_with_the_3d_viewer() {
-        assert_eq!(WindowKind::ALL.len(), 28);
+    fn the_catalogue_has_twenty_seven_kinds_and_opens_with_the_3d_viewer() {
+        assert_eq!(WindowKind::ALL.len(), 27);
         assert_eq!(WindowKind::ALL[0], WindowKind::ThreeD);
         assert_eq!(WindowKind::ThreeD.title(), "3D Viewer");
         assert_eq!(WindowKind::ThreeD.default_size(), (8, 6));

@@ -81,7 +81,7 @@ pub use output::{
 };
 pub use playback::{Cue, Executor, Playback, Sequence, Target};
 pub use pools::{Filter, Group, World};
-pub use preset::Preset;
+pub use preset::{MultiPreset, Preset};
 pub use show::{DeskSeed, Fixture, LoadReport, RigPosition, Show, Universe, SHOW_VERSION};
 pub use timecode::{
     Action as TimecodeAction, Event as TimecodeEvent, Marker as TimecodeMarker, TimecodePlayer,

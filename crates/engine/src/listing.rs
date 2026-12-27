@@ -428,10 +428,12 @@ pub struct PlaybackRow {
     pub active: bool,
 }
 
-/// One pool entry: a preset, group, world, filter or effect.
+/// One pool entry: a sequence, typed preset, multi-type preset, group, world,
+/// filter or effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolRow {
-    /// `Preset`, `Group`, `World`, `Filter` or `Effect`.
+    /// `Sequence`, `Preset` (a typed feature pool), `MultiPreset` (the separate
+    /// Presets pool), `Group`, `World`, `Filter` or `Effect`.
     pub kind: String,
     pub number: u16,
     pub name: String,
@@ -514,9 +516,9 @@ pub struct Listings {
     pub active_sequence: Option<u16>,
     pub playback: Vec<PlaybackRow>,
     pub pools: Vec<PoolRow>,
-    /// Feature pools of the preset pool that the loaded fixture types can
-    /// fill, in alphabetical order. A front end adds the pool of any stored
-    /// preset and shows one pool band for each.
+    /// Feature pools of the typed preset pools that the loaded fixture types
+    /// can fill, in alphabetical order. A front end adds the pool of any
+    /// stored typed preset and shows one typed preset window for each.
     pub preset_pools: Vec<String>,
     pub timecode: Vec<TimecodeRow>,
     /// The same lines `Status` prints, in the same order.

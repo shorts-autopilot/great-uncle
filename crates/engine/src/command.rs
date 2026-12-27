@@ -16,7 +16,7 @@
 //! Fixture 1 Color Red | Group 1 Color Red one fixture or a group
 //! Color                                   list the selection's colours
 //! At Preset Color 3                      apply a preset to the selection
-//! At Preset 3                            apply every feature pool stored at 3
+//! At Preset 3                            apply a preset in the multi-type Presets pool
 //! Full | Off                              apply to the current selection
 //! Clear | Clear Values | Clear All
 //! Patch Fixture 1 At 1.001 Type "X" [Mode "4ch"] [Name "Robin 1"]
@@ -40,7 +40,7 @@
 //! Macro 1 Add "Store Cue 1" / Macro 1 Delete / Macro [1] / Macro 1 Run
 //! New [Show] ["name"]
 //! Store Preset <Feature> <n> ["name"]    capture one feature pool
-//! Store Preset <n> ["name"]              capture every programmer pool at n
+//! Store Preset <n> ["name"]              capture every programmer pool in the Presets pool
 //! Delete Preset <Feature> <n> | <n> | Preset
 //! Store Cue 1 ["name"] [Fade 2] [Delay 0.5] [Mib [On|Off]] [Sequence 2]
 //! Store Cue 1 Merge | Replace           merge into the cue, or hold only the programmer
@@ -136,8 +136,8 @@ pub enum Level {
     Full,
 }
 
-/// Where a level comes from: a literal, a preset in a feature pool, or every
-/// feature pool stored at one preset number.
+/// Where a level comes from: a literal, a preset in a feature pool, or a
+/// preset in the separate multi-type Presets pool.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LevelSource {
     Level(Level),
@@ -145,7 +145,7 @@ pub enum LevelSource {
         feature: String,
         number: u16,
     },
-    /// `At Preset 3`: every feature pool stored at that preset number.
+    /// `At Preset 3`: a preset in the multi-type Presets pool.
     PresetNumber {
         number: u16,
     },
@@ -388,8 +388,8 @@ pub enum Command {
         name: Option<String>,
     },
     /// `Store Preset <n> ["name"]`: capture every feature pool the programmer
-    /// holds for the selection into one multi-type preset number.
-    StorePresetAll {
+    /// holds for the selection into one preset in the separate Presets pool.
+    StoreMultiPreset {
         number: u16,
         name: Option<String>,
     },
@@ -397,8 +397,8 @@ pub enum Command {
         feature: String,
         number: u16,
     },
-    /// `Delete Preset <n>`: delete every feature pool stored at that number.
-    DeletePresetAll {
+    /// `Delete Preset <n>`: delete one preset from the separate Presets pool.
+    DeleteMultiPreset {
         number: u16,
     },
     ListPresets,
@@ -2468,7 +2468,7 @@ impl Parser<'_> {
     }
 
     /// `[<Attribute>] <level>`, `[<Attribute>] Preset <Feature> <n>` or
-    /// `[<Attribute>] Preset <n>` (every feature pool at that number).
+    /// `[<Attribute>] Preset <n>` (a preset in the multi-type Presets pool).
     fn level_source(&mut self) -> Result<(Option<String>, LevelSource), CommandError> {
         if self.eat_word("preset") {
             if matches!(self.peek(), Some(Token::Number(_))) {
@@ -3296,7 +3296,7 @@ impl Parser<'_> {
                 let number = self.whole_number("preset number")?;
                 let name = self.optional_name()?;
                 self.expect_end()?;
-                return Ok(Command::StorePresetAll { number, name });
+                return Ok(Command::StoreMultiPreset { number, name });
             }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
@@ -3420,7 +3420,7 @@ impl Parser<'_> {
             if matches!(self.peek(), Some(Token::Number(_))) {
                 let number = self.whole_number("preset number")?;
                 self.expect_end()?;
-                return Ok(Command::DeletePresetAll { number });
+                return Ok(Command::DeleteMultiPreset { number });
             }
             let feature = self.name_token("preset feature")?;
             let number = self.whole_number("preset number")?;
@@ -4370,7 +4370,7 @@ mod tests {
         );
         assert_eq!(
             command(r#"Store Preset 2 "Look""#),
-            Command::StorePresetAll {
+            Command::StoreMultiPreset {
                 number: 2,
                 name: Some("Look".into()),
             }
@@ -4558,7 +4558,7 @@ mod tests {
         );
         assert_eq!(
             command("Delete Preset 1"),
-            Command::DeletePresetAll { number: 1 }
+            Command::DeleteMultiPreset { number: 1 }
         );
     }
 

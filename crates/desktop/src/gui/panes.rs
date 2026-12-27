@@ -19,8 +19,7 @@ use openlight_desktop::workspace::WindowId;
 use openlight_desktop::workspace::WindowKind::{
     self, Beam, Color, CommandLine, CommandLineHistory, Control, Dimmer, DmxSheet, Dynamic,
     Effects, EncoderBar, Filters, FixtureSheet, Focus, Gobo, Groups, Masters, Patch, Playbacks,
-    Pools, Position, Presets, RunningPlaybacks, SequenceSheet, Shapers, Status, ThreeD, Timecode,
-    Worlds,
+    Position, Presets, RunningPlaybacks, SequenceSheet, Shapers, Status, ThreeD, Timecode, Worlds,
 };
 
 use super::{Desktop, ACCENT, DANGER, MUTED, OK, PANE_FILL, WINDOW_HEADER};
@@ -164,8 +163,8 @@ impl Desktop {
             FixtureSheet => self.sheet(ui),
             SequenceSheet => self.sequence_sheet(ui),
             Playbacks => self.playbacks(ui),
-            Pools | Presets | Dimmer | Position | Gobo | Color | Beam | Focus | Control
-            | Shapers | Dynamic | Groups | Worlds | Filters | Effects => self.pool_window(ui, kind),
+            Presets | Dimmer | Position | Gobo | Color | Beam | Focus | Control | Shapers
+            | Dynamic | Groups | Worlds | Filters | Effects => self.pool_window(ui, kind),
             Timecode => self.timecode(ui),
             CommandLine => self.command_line(ui),
             CommandLineHistory => self.command_history(ui),

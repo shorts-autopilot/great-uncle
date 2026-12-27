@@ -80,7 +80,7 @@ check for CI. A native window (`cargo run -p openlight-desktop --features gui`)
 opens on the empty 12 × 8 canvas: the top bar, control rail and global command
 line stay out while the UI is rebuilt one piece at a time. The canvas draws its
 12 × 8 grid as dotted cell edges, and clicking it opens the themed **Add
-Window** picker at that point: its category tabs list the 28 window kinds, and
+Window** picker at that point: its category tabs list the 27 window kinds, and
 choosing one places that window at the clicked cell and closes the picker. Each
 placed window then draws its pane from the same snapshot the terminal lists
 from — fixture sheet, encoder bar, patch, sequence sheet, the pool views,
@@ -102,13 +102,14 @@ scrolling or dragging an active virtual wheel sends the existing `At
 Name, Trig, Fade, Delay and MIB — with the running cue row in blue; right-click
 an editable cell to use the shared input dialog, which also opens from encoder
 boxes (with presets from the feature pool and the attribute's channel sets),
-playback faders, the grand master and patch addresses. The Pools window marks
-the active sequence and offers `Select` for the others. Bare `Go`, `Go-` and
+playback faders, the grand master and patch addresses. The **Presets** window
+is a separate multi-type pool: each tile is one preset that holds several
+feature pools and applies them all to the programmer. Bare `Go`, `Go-` and
 `Go Cue n` play the active sequence, and `Go` at the last cue wraps to the
 first. Bare `Clear` drops the selection first and clears the programmer on the
 next press. The
 layout model behind it — placement, non-overlap, title-bar drag, corner resize,
-close and the 28-window catalogue — is headless-tested. The terminal shell
+close and the 27-window catalogue — is headless-tested. The terminal shell
 stays the default for headless boxes, and the window build is feature-gated so
 tests and the MSRV job need no display.
 

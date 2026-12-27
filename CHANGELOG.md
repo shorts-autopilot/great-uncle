@@ -15,50 +15,49 @@ All notable changes to OpenLight are recorded here. The format follows
   bare grid of tiles whose pitch matches the 12 × 8 workspace background grid
   (one tile per cell, a thin two-point seam). **Dynamic** follows the selected
   Encoder Bar tab, which is now desk state shared by every Encoder Bar window,
-  and its title bar names the pool it shows. The **Presets** window is one
-  multi-type pool with no feature bands: one preset number holds several value
-  types in one tile, labelled with its stored name, and the Pools window
-  shows that Presets band first. The engine adds `Store Preset <n> ["name"]`
-  (stores every feature pool with programmer values at that number),
-  `At Preset <n>` (applies them all) and `Delete Preset <n>` (deletes them
-  all); the typed forms are unchanged, and a typed preset store still captures
-  only that pool's values (covered by an engine test); re-storing a multi-type
-  preset replaces its whole set of feature pools, and mixed feature names are
-  neither prefilled as one name nor shown as one in the delete question. Every
-  single-pool window — typed presets, Presets, Dynamic, Groups, Worlds,
-  Filters and Effects — is a bare grid with no separate title bar, band header
-  or programmer message line: its tiles fill the window's whole grid footprint
+  and its title bar names the pool it shows. The **Presets** window is the
+  separate multi-type Presets pool: each tile is its own preset object that
+  holds several feature pools and calls all of their values into the
+  programmer, labelled with its own stored name (or `Preset <n>`). The engine
+  adds `Store Preset <n> ["name"]` (stores every feature pool with programmer
+  values that any active filter allows as one Presets-pool object), `At Preset
+  <n>` (applies it) and
+  `Delete Preset <n>` (deletes it); the typed forms are unchanged and keep
+  their own pools, so typed presets and Presets-pool objects at the same number
+  are separate. Re-storing a Presets-pool object replaces its whole set of
+  feature pools. The **Pools** overview window is removed. Every single-pool
+  window — typed presets, Presets, Dynamic, Groups, Worlds, Filters and
+  Effects — is a bare grid with no separate title bar, band header or
+  programmer message line: its tiles fill the window's whole grid footprint
   aligned to the workspace base grid (a 3-wide, 5-tall window shows 3 columns
   of 5 rows), with the title, drag strip and close `×` as a compact overlay on
   the top row. The grid is endless and dynamic: it fits the cells to the
   window size, reflows rows on resize, scrolls down except when one cell tall
   (minimum 2 × 1; one endless row scrolling across), hides its scroll bars,
   and re-fits the cells and returns to the first slot when a window is added or
-  resized. The Pools window keeps stacked bands (Presets first, then
-  Sequences, Groups, Worlds, Filters and Effects) with hidden vertical scroll
-  bars and no programmer message line. Show and desk formats are unchanged.
-- **Data pools as tile grids with Store.** The Pools, Presets, Groups, Worlds,
-  Filters and Effects windows are now grids of square tiles, stacked as bands
-  in the Pools window and shown as a single bare pool grid in the other
-  windows: a slot that holds an object is a lighter tile with the object's
-  name, and an empty slot is dark and blank apart from its small slot number.
-  Each Pools band keeps a full empty row beyond its last stored object. Clicking an object tile
-  recalls it (a preset applies to the programmer, a group selects, a world or
-  filter switches on or off, an effect starts or stops, a sequence becomes the
-  active sequence); right-clicking an occupied tile asks before running its
+  resized. Show format v19 adds the separate `multi_presets` field; desk format
+  is unchanged. A show saved as v18 still loads, but its typed presets stay
+  only in their typed pool windows; the Presets pool starts empty until
+  `Store Preset <n>` stores a separate object.
+- **Data pools as tile grids with Store.** The Presets, Groups, Worlds,
+  Filters and Effects windows are now grids of square tiles shown as single
+  bare pool grids: a slot that holds an object is a lighter tile with the
+  object's name, and an empty slot is dark and blank apart from its small slot
+  number. Clicking an object tile recalls it (a preset applies to the
+  programmer, a group selects, a world or filter switches on or off, an effect
+  starts or stops); right-clicking an occupied tile asks before running its
   `Delete` command. With `Store` in the command line (the Store keyword
   anywhere in the line, as the desk's Store key leaves it), a click on any
   tile, dark or occupied, opens a dialog that asks for the object's name
   (prefilled on an occupied tile) and `Please` or Enter runs the pool's
-  `Store` command — preset (`Store Preset <Feature> <n>`), group, world,
-  effect or filter (with feature chips for the pools the fixture types
-  declare), or a sequence (`Store Cue 1 "<name>" Sequence <n>`, which stores
-  cue 1 of a new sequence) — so a new preset appears on its tile with the
-  programmer's values. A failed store keeps the dialog open with its error and
-  keeps Store in the command line; a successful store clears the command line,
-  and Escape or Cancel closes the dialog and clears Store. Closing a pool
-  window closes its dialog. `Listings` gains `preset_pools`. Show and desk
-  formats are unchanged.
+  `Store` command — typed preset (`Store Preset <Feature> <n>`), multi-type
+  preset (`Store Preset <n>`), group, world, effect or filter (with feature
+  chips for the pools the fixture types declare) — so a new preset appears on
+  its tile with the programmer's values. A failed store keeps the dialog open
+  with its error and keeps Store in the command line; a successful store clears
+  the command line, and Escape or Cancel closes the dialog and clears Store.
+  Closing a pool window closes its dialog. `Listings` gains `preset_pools` and
+  the `MultiPreset` pool row kind. Show format v19; desk format is unchanged.
 - **Desk input dialog on every right-click editable value, two-step Clear and Go wrap.**
   The shared input dialog now follows the desk input interface: an
   `[Absolute] Edit '…' […]` header, value preview, numeric keypad with the
@@ -80,8 +79,8 @@ All notable changes to OpenLight are recorded here. The format follows
 - **Sequence Sheet redo, active (main) sequence and shared input dialog.** A
   show with any sequence now always has an active (main) sequence. The desk
   stores `main_sequence` (optional in the desk file, which stays v1; a missing
-  sequence falls back to the lowest with a warning), the Pools window lists
-  every sequence in the Sequences pool with `active` or `Select`, and
+  sequence falls back to the lowest with a warning), the pool listings carry
+  every sequence with `active` or `Select`, and
   `Sequence <n> Select` (also `Sequence <n> Main` and `Select Sequence <n>`)
   changes it. Bare `Go`, `Go-`, `Back`, `Pause`, `Release` and `Go Cue <n>`
   (`Goto Cue <n>`) target the active sequence; an explicit `Sequence n` or
