@@ -1,0 +1,124 @@
+<section
+  id="scene-{{BEAT_NUMBER}}"
+  class="clip scene-clip template-{{TEMPLATE_ID}} {{SCENE_CLASSES}}"
+  data-role="scene"
+  data-beat-index="{{BEAT_INDEX}}"
+  data-template-id="{{TEMPLATE_ID}}"
+  data-lighting-grade="{{LIGHTING_GRADE}}"
+  data-start="{{SCENE_START}}"
+  data-duration="{{SCENE_DURATION}}"
+  data-track-index="1"
+>
+  <div class="scene-stage">
+    <div class="camera-shake">
+      <div class="scene-world">
+        <div class="layer layer-sky">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <linearGradient id="sky-{{BEAT_ID}}" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="var(--sky-top)"/>
+                <stop offset="1" stop-color="var(--sky-bottom)"/>
+              </linearGradient>
+              <radialGradient id="sun-{{BEAT_ID}}" cx="50%" cy="50%" r="50%">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.8"/>
+                <stop offset="1" stop-color="var(--accent)" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="1080" height="1920" fill="url(#sky-{{BEAT_ID}})"/>
+            <circle cx="826" cy="414" r="230" fill="url(#sun-{{BEAT_ID}})"/>
+            <circle cx="826" cy="414" r="112" fill="var(--accent)"/>
+            <circle cx="826" cy="414" r="146" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="10" stroke-dasharray="28 24"/>
+            <g fill="#ffffff" opacity="0.55">
+              <rect x="118" y="318" width="210" height="38" rx="19"/>
+              <rect x="162" y="372" width="140" height="28" rx="14"/>
+              <rect x="610" y="262" width="168" height="32" rx="16"/>
+            </g>
+            <g fill="#ffffff" opacity="0.7">
+              <path d="M176 250 l16 34 38 5 -28 26 7 38 -33 -18 -33 18 7 -38 -28 -26 38 -5z"/>
+              <path d="M642 520 l11 24 26 3 -19 18 5 26 -23 -12 -23 12 5 -26 -19 -18 26 -3z"/>
+              <path d="M126 548 l9 18 20 3 -15 14 4 20 -18 -10 -18 10 4 -20 -15 -14 20 -3z"/>
+            </g>
+            <path d="M0 1238 Q280 1188 560 1228 T1080 1200 L1080 1920 L0 1920Z" fill="var(--ground)"/>
+            <path d="M0 1238 Q280 1188 560 1228 T1080 1200" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="12"/>
+          </svg>
+        </div>
+
+        <div class="layer layer-props">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g stroke="var(--avatar-outline)" stroke-width="8" stroke-linejoin="round">
+              <rect x="48" y="760" width="232" height="490" rx="18" fill="var(--prop-a)"/>
+              <rect x="84" y="690" width="160" height="84" rx="14" fill="var(--prop-b)"/>
+              <rect x="88" y="846" width="54" height="72" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="178" y="846" width="54" height="72" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="88" y="962" width="54" height="72" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="178" y="962" width="54" height="72" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="104" y="1118" width="92" height="132" rx="10" fill="var(--avatar-outline)"/>
+              <rect x="806" y="836" width="226" height="410" rx="18" fill="var(--prop-b)"/>
+              <path d="M786 842 L919 730 L1052 842Z" fill="var(--prop-a)"/>
+              <rect x="838" y="930" width="60" height="78" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="936" y="930" width="60" height="78" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="884" y="1086" width="74" height="160" rx="10" fill="var(--avatar-outline)"/>
+            </g>
+            <g stroke="var(--avatar-outline)" stroke-width="8" stroke-linecap="round">
+              <line x1="890" y1="690" x2="890" y2="1220" stroke="var(--avatar-outline)" stroke-width="14"/>
+              <path d="M890 700 Q950 660 986 716" fill="none" stroke="var(--avatar-outline)" stroke-width="14"/>
+              <circle cx="988" cy="728" r="30" fill="var(--accent)"/>
+              <ellipse cx="540" cy="1218" rx="330" ry="58" fill="var(--accent)" opacity="0.28" stroke="none"/>
+            </g>
+            <g fill="var(--prop-a)" opacity="0.5" stroke="none">
+              <rect x="330" y="1010" width="120" height="150" rx="64"/>
+              <rect x="660" y="980" width="150" height="190" rx="74"/>
+            </g>
+          </svg>
+        </div>
+
+        <div class="avatar-wrap">
+          <div class="avatar-rig {{AVATAR_POSE}} {{AVATAR_EYES}}">
+            <div class="avatar-shadow"></div>
+            <div class="avatar-arm avatar-arm-l"></div>
+            <div class="avatar-arm avatar-arm-r"></div>
+            <div class="avatar-leg avatar-leg-l"></div>
+            <div class="avatar-leg avatar-leg-r"></div>
+            <div class="avatar-body"></div>
+            <div class="avatar-head">
+              <div class="avatar-hair"></div>
+              <div class="avatar-eye avatar-eye-l"></div>
+              <div class="avatar-eye avatar-eye-r"></div>
+              <div class="avatar-mouth"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="layer layer-fg">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g fill="var(--bg-base)" opacity="0.82">
+              <path d="M0 1460 Q190 1400 340 1490 T560 1920 L0 1920Z"/>
+              <path d="M1080 1470 Q880 1404 742 1506 T640 1920 L1080 1920Z"/>
+            </g>
+            <g fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="12" stroke-linecap="round" stroke-dasharray="78 58">
+              <path d="M540 1390 L540 1840"/>
+            </g>
+            <g fill="var(--accent)" opacity="0.8">
+              <circle cx="96" cy="1398" r="14"/>
+              <circle cx="982" cy="1408" r="18"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage-dim"></div>
+    <div class="lighting"></div>
+    <div class="vignette"></div>
+    <div class="fx-layer fx-speedlines" aria-hidden="true">{{SPEEDLINES}}</div>
+    <div class="fx-layer fx-particles {{FX_PARTICLES_CLASS}}" aria-hidden="true">{{PARTICLE_GROUPS}}</div>
+    <div class="fx-layer fx-flash" aria-hidden="true"></div>
+    <div class="hud">
+      <div class="ui-badge">
+        <span class="badge-dot"></span>
+        <span class="badge-label">{{BADGE_TEXT}}</span>
+        <span class="badge-meter"><i class="badge-meter-fill"></i></span>
+      </div>
+    </div>
+  </div>
+</section>

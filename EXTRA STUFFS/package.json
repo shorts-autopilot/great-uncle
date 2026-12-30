@@ -1,0 +1,20 @@
+{
+  "name": "vertical-shorts-pipeline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Plain-text stories to 1080x1920 motion-graphics Shorts on GitHub Actions.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "parse": "node scripts/parse-shots.mjs",
+    "select": "node scripts/select-templates.mjs",
+    "build": "node scripts/build-composition.mjs",
+    "validate": "node scripts/validate-composition.mjs"
+  },
+  "dependencies": {
+    "ajv": "8.21.0",
+    "hyperframes": "0.10.81"
+  }
+}

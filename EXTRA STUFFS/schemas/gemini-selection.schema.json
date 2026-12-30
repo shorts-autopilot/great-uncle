@@ -1,0 +1,120 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://example.invalid/schemas/gemini-selection.schema.json",
+  "title": "Gemini template selection",
+  "description": "Strict JSON-only art direction for one vertical Short. Gemini selects from fixed enums; it never writes HTML, CSS, GSAP, or caption text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["slug", "global_palette", "beats"],
+  "properties": {
+    "slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "global_palette": {
+      "type": "string",
+      "enum": [
+        "pastel-day",
+        "neon-lab",
+        "golden-hour",
+        "supermarket-pop",
+        "library-warm",
+        "sky-arcade"
+      ]
+    },
+    "beats": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "beat_index",
+          "template_id",
+          "motion_preset",
+          "lighting_grade",
+          "effect_flags",
+          "highlight_word"
+        ],
+        "properties": {
+          "beat_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 39
+          },
+          "template_id": {
+            "type": "string",
+            "enum": [
+              "hero-dolly",
+              "whip-action",
+              "snap-closeup",
+              "orbit-high",
+              "side-track",
+              "drop-reveal",
+              "pattern-interrupt",
+              "outro-freeze"
+            ]
+          },
+          "motion_preset": {
+            "type": "string",
+            "enum": [
+              "dolly-in",
+              "dolly-out",
+              "pan-left",
+              "pan-right",
+              "tilt-up",
+              "tilt-down",
+              "zoom-punch",
+              "handheld-bob",
+              "freeze-tilt"
+            ]
+          },
+          "lighting_grade": {
+            "type": "string",
+            "enum": [
+              "warm-sun",
+              "cool-desat",
+              "cyan-bounce",
+              "golden-rim",
+              "neon-glow",
+              "warning-red",
+              "spotlight-dark"
+            ]
+          },
+          "effect_flags": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "enum": [
+                "shake",
+                "speedlines",
+                "vignette",
+                "flash",
+                "particles-stars",
+                "particles-bubbles",
+                "particles-dust",
+                "confetti"
+              ]
+            }
+          },
+          "highlight_word": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\r\\n\\t]+$"
+          },
+          "badge_text": {
+            "type": ["string", "null"],
+            "maxLength": 18,
+            "pattern": "^[^\\r\\n\\t<>]*$"
+          }
+        }
+      }
+    }
+  }
+}

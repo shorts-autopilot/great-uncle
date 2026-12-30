@@ -1,0 +1,134 @@
+<section
+  id="scene-{{BEAT_NUMBER}}"
+  class="clip scene-clip template-{{TEMPLATE_ID}} {{SCENE_CLASSES}}"
+  data-role="scene"
+  data-beat-index="{{BEAT_INDEX}}"
+  data-template-id="{{TEMPLATE_ID}}"
+  data-lighting-grade="{{LIGHTING_GRADE}}"
+  data-start="{{SCENE_START}}"
+  data-duration="{{SCENE_DURATION}}"
+  data-track-index="1"
+>
+  <div class="scene-stage">
+    <div class="camera-shake">
+      <div class="scene-world">
+        <div class="layer layer-sky">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <linearGradient id="sky-{{BEAT_ID}}" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="var(--sky-top)"/>
+                <stop offset="0.6" stop-color="var(--sky-bottom)"/>
+                <stop offset="1" stop-color="var(--bg-base)"/>
+              </linearGradient>
+              <radialGradient id="freeze-{{BEAT_ID}}" cx="50%" cy="45%" r="50%">
+                <stop offset="0" stop-color="var(--accent)" stop-opacity="0.50"/>
+                <stop offset="0.6" stop-color="var(--accent-2)" stop-opacity="0.16"/>
+                <stop offset="1" stop-color="var(--accent)" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="1080" height="1920" fill="url(#sky-{{BEAT_ID}})"/>
+            <rect width="1080" height="1920" fill="url(#freeze-{{BEAT_ID}})"/>
+            <g fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="8">
+              <line x1="540" y1="0" x2="540" y2="1920"/>
+              <line x1="0" y1="960" x2="1080" y2="960"/>
+              <circle cx="540" cy="880" r="420"/>
+              <circle cx="540" cy="880" r="520" stroke-dasharray="40 34"/>
+            </g>
+            <g fill="var(--accent)" opacity="0.32">
+              <polygon points="0,0 330,0 0,330"/>
+              <polygon points="1080,0 750,0 1080,330"/>
+              <polygon points="0,1920 330,1920 0,1590"/>
+              <polygon points="1080,1920 750,1920 1080,1590"/>
+            </g>
+            <path d="M0 1340 Q270 1240 540 1310 T1080 1300 L1080 1920 L0 1920Z" fill="var(--ground)"/>
+          </svg>
+        </div>
+
+        <div class="layer layer-props">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g stroke="var(--avatar-outline)" stroke-width="8" stroke-linejoin="round">
+              <path d="M42 1030 L42 760 L232 700 L232 1040Z" fill="var(--prop-a)"/>
+              <path d="M1038 1030 L1038 760 L848 700 L848 1040Z" fill="var(--prop-b)"/>
+              <rect x="82" y="830" width="58" height="80" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="166" y="810" width="42" height="64" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="864" y="810" width="42" height="64" rx="8" fill="var(--accent)" stroke-width="6"/>
+              <rect x="932" y="830" width="58" height="80" rx="8" fill="var(--accent)" stroke-width="6"/>
+            </g>
+            <g fill="var(--accent)" stroke="var(--avatar-outline)" stroke-width="9">
+              <path d="M128 1270 L128 1140 L170 1140 L170 1270Z"/>
+              <rect x="112" y="1100" width="74" height="52" rx="14"/>
+              <path d="M952 1270 L952 1140 L910 1140 L910 1270Z"/>
+              <rect x="894" y="1100" width="74" height="52" rx="14"/>
+            </g>
+            <g fill="none" stroke="var(--accent-2)" stroke-width="12" stroke-linecap="round" opacity="0.85">
+              <path d="M270 1180 L360 1140"/>
+              <path d="M810 1180 L720 1140"/>
+              <path d="M310 1280 L400 1250"/>
+              <path d="M770 1280 L680 1250"/>
+            </g>
+          </svg>
+        </div>
+
+        <div class="avatar-wrap">
+          <div class="avatar-rig {{AVATAR_POSE}} {{AVATAR_EYES}}">
+            <div class="avatar-shadow"></div>
+            <div class="avatar-arm avatar-arm-l"></div>
+            <div class="avatar-arm avatar-arm-r"></div>
+            <div class="avatar-leg avatar-leg-l"></div>
+            <div class="avatar-leg avatar-leg-r"></div>
+            <div class="avatar-body"></div>
+            <div class="avatar-head">
+              <div class="avatar-hair"></div>
+              <div class="avatar-eye avatar-eye-l"></div>
+              <div class="avatar-eye avatar-eye-r"></div>
+              <div class="avatar-mouth"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="layer layer-fg">
+          <svg viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g fill="var(--bg-base)" opacity="0.9">
+              <rect x="0" y="0" width="1080" height="164"/>
+              <rect x="0" y="1742" width="1080" height="178"/>
+            </g>
+            <g>
+              <rect x="0" y="136" width="1080" height="34" fill="var(--accent)"/>
+              <rect x="0" y="1748" width="1080" height="34" fill="var(--accent)"/>
+              <g fill="var(--avatar-outline)">
+                <polygon points="40,136 92,136 42,170 0,170 0,150"/>
+                <polygon points="200,136 252,136 202,170 160,170 160,150"/>
+                <polygon points="360,136 412,136 362,170 320,170 320,150"/>
+                <polygon points="520,136 572,136 522,170 480,170 480,150"/>
+                <polygon points="680,136 732,136 682,170 640,170 640,150"/>
+                <polygon points="840,136 892,136 842,170 800,170 800,150"/>
+                <polygon points="1000,136 1052,136 1002,170 960,170 960,150"/>
+                <polygon points="80,1748 132,1748 82,1782 40,1782 40,1762"/>
+                <polygon points="240,1748 292,1748 242,1782 200,1782 200,1762"/>
+                <polygon points="400,1748 452,1748 402,1782 360,1782 360,1762"/>
+                <polygon points="560,1748 612,1748 562,1782 520,1782 520,1762"/>
+                <polygon points="720,1748 772,1748 722,1782 680,1782 680,1762"/>
+                <polygon points="880,1748 932,1748 882,1782 840,1782 840,1762"/>
+                <polygon points="1040,1748 1080,1748 1080,1762 1042,1782"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="warning-frame" aria-hidden="true"></div>
+    <div class="stage-dim"></div>
+    <div class="lighting"></div>
+    <div class="vignette"></div>
+    <div class="fx-layer fx-speedlines" aria-hidden="true">{{SPEEDLINES}}</div>
+    <div class="fx-layer fx-particles {{FX_PARTICLES_CLASS}}" aria-hidden="true">{{PARTICLE_GROUPS}}</div>
+    <div class="fx-layer fx-flash" aria-hidden="true"></div>
+    <div class="hud">
+      <div class="ui-badge">
+        <span class="badge-dot"></span>
+        <span class="badge-label">{{BADGE_TEXT}}</span>
+      </div>
+    </div>
+  </div>
+</section>

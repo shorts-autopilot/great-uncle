@@ -1,0 +1,7 @@
+# Python 3.11+ CPU-only dependencies.
+# Install CPU PyTorch first so pip does not pull CUDA wheels:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch
+kokoro>=0.9.4,<1.0
+soundfile>=0.12.1,<1.0
+faster-whisper>=1.1.0,<2.0
+numpy>=1.26.0,<3.0
